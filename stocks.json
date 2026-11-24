@@ -4,6 +4,7 @@
   "days": 28,
   "budget": 1800,
   "port": 8765,
+  "extended": true,
   "ranges": [
    "5m",
    "15m",
@@ -23,37 +24,37 @@
    "symbol": "COST",
    "tracking": true,
    "every": 5,
-   "since": 1795548304789
+   "since": 1795554705659
   },
   {
    "symbol": "ANT",
    "tracking": true,
    "every": 5,
-   "since": 1795548304789
+   "since": 1795554705659
   },
   {
    "symbol": "NVDA",
    "tracking": true,
    "every": 5,
-   "since": 1795548304789
+   "since": 1795554705659
   },
   {
    "symbol": "AAPL",
    "tracking": true,
    "every": 5,
-   "since": 1795548304789
+   "since": 1795554705659
   },
   {
    "symbol": "MSFT",
    "tracking": true,
    "every": 5,
-   "since": 1795548304789
+   "since": 1795554705659
   },
   {
    "symbol": "AMZN",
    "tracking": true,
    "every": 5,
-   "since": 1795548304789
+   "since": 1795554705659
   }
  ]
 }
