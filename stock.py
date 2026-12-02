@@ -57,6 +57,7 @@ PRE, POST = 5.5 * 3600, 4 * 3600    # pre-market 04:00-09:30, after hours until 
 EARLY_CLOSE = {"2026-11-27", "2026-12-24", "2027-11-26"}   # 13:00 New York (same list as the page)
 CFG_LOCK = threading.Lock()
 MIN_EVERY = 2
+VOL_EVERY = 300                     # seconds between reads of the session's volume (one request per company)
 # finest bars Yahoo serves by age: (interval, reaches back N days, at most N days per request)
 GRAINS = [("1m", 29, 7), ("5m", 59, 59), ("60m", 729, 729), ("1d", 36500, 3650)]
 
@@ -101,11 +102,12 @@ def spark(syms, query="range=1d&interval=1d"):
 
 def latest(sym):
     """(epoch ms, price) of the latest trade, extended hours included: the batch request
-    leaves those out. The last 1-minute bar carries the time of the latest trade."""
+    leaves those out. The last 1-minute bar carries the time of the latest trade.
+    Also the volume of those bars, which comes free with them."""
     now = int(time.time())
     res = chart(sym, f"interval=1m&includePrePost=true&period1={now - 1800}&period2={now + 60}")
     b = bars(res)
-    return (b[-1][0], b[-1][1]) if b else None
+    return ((b[-1][0], b[-1][1]) if b else None), vol_bars(res)
 
 
 def ext_every(n, every, budget):
@@ -118,14 +120,26 @@ def bars(res):
                                                      res["indicators"]["quote"][0]["close"]) if c]
 
 
+def vol_bars(res):
+    """[[epoch ms, typical price (high+low+close)/3, shares]] of the bars that traded.
+    Yahoo reports no volume before the open or after the close, so those bars drop out."""
+    q = res["indicators"]["quote"][0]
+    return [[t * 1000, round((h + l + c) / 3, 4), v]
+            for t, h, l, c, v in zip(res.get("timestamp") or [], q.get("high") or [], q.get("low") or [],
+                                     q.get("close") or [], q.get("volume") or [])
+            if v and h and l and c]
+
+
 def est_per_hour(everies):
     """Requests per hour when companies with these intervals are polled together
     (checks are aligned to multiples of the interval, so they coincide)."""
+    if not everies:
+        return 0
     n = 0
     for t in range(3600):
         due = sum(1 for e in everies if t % e == 0)
         n += -(-due // SPARK_MAX)
-    return n
+    return n + len(everies) * 3600 // VOL_EVERY     # plus each company's volume reads
 
 
 # ---------------------------------------------------------------- config
@@ -294,6 +308,35 @@ def merge_into(sym, pts):
         os.replace(path + ".tmp", path)
 
 
+def load_vol(sym, day):
+    """Volume bars of a day: [[epoch ms, typical price, shares]], from vol-DAY.jsonl."""
+    return load_day(sym, "vol-" + day)
+
+
+def merge_vol(sym, rows):
+    """Store volume bars, replacing a bar of the same time: the bar of the current minute
+    is still growing when first read."""
+    by_day = {}
+    for r in rows:
+        by_day.setdefault(ny_day(r[0]), []).append(r)
+    for day, rs in by_day.items():
+        merged = {r[0]: r for r in load_vol(sym, day)}
+        merged.update({r[0]: r for r in rs})
+        path = os.path.join(sdir(sym), f"vol-{day}.jsonl")
+        with open(path + ".tmp", "w") as f:
+            f.writelines(json.dumps(merged[t]) + "\n" for t in sorted(merged))
+        os.replace(path + ".tmp", path)
+
+
+def last_vol(sym):
+    """Time of the latest stored volume bar, or None."""
+    for day in reversed(day_files(sym)):
+        v = load_vol(sym, day)
+        if v:
+            return v[-1][0]
+    return None
+
+
 def first_point(sym):
     for day in day_files(sym):
         pts = load_day(sym, day)
@@ -337,11 +380,12 @@ def akey(a):
 
 def fill(sym, frm_ms, to_ms, log=print, ext=None):
     """Prices for (frm_ms, to_ms] from Yahoo, as fine as Yahoo serves for each age,
-    with pre-market and after-hours prices when extended hours are on."""
+    with pre-market and after-hours prices when extended hours are on; and the volume
+    bars of the same span (see vol_bars)."""
     now = time.time()
     if ext is None:
         ext = load_cfg()["defaults"]["extended"]
-    out, upper, requests = {}, to_ms / 1000, 0
+    out, vols, upper, requests = {}, {}, to_ms / 1000, 0
     for iv, reach_days, chunk_days in GRAINS:
         lower = max(frm_ms / 1000, now - reach_days * 86400)
         a = lower
@@ -354,13 +398,17 @@ def fill(sym, frm_ms, to_ms, log=print, ext=None):
                 for t, c in bars(res):
                     if frm_ms < t <= to_ms:
                         out[t] = c
+                if iv != "1d":                        # a daily bar's volume says nothing about the minutes
+                    for r in vol_bars(res):
+                        if frm_ms < r[0] <= to_ms:
+                            vols[r[0]] = r
             except Exception as ex:
                 log(f"{sym}: no {iv} data for {ny_day(a * 1000)}..{ny_day(e * 1000)} ({ex})")
             a = e
         upper = min(upper, lower)
         if upper <= frm_ms / 1000:
             break
-    return sorted([t, c] for t, c in out.items()), requests
+    return sorted([t, c] for t, c in out.items()), [vols[t] for t in sorted(vols)], requests
 
 
 def refresh_daily(sym, days, log=print):
@@ -398,23 +446,35 @@ def catch_up(sym, days, log=print):
         meta = load_meta(sym)
         tried = meta.get("history_from")           # don't ask again for what Yahoo didn't have
         if tried is None or want_from < tried - 86400000:
-            pts, n = fill(sym, want_from, first[0] - 1, log)
+            pts, vols, n = fill(sym, want_from, first[0] - 1, log)
             merge_into(sym, pts)
+            merge_vol(sym, vols)
             meta["history_from"] = want_from
             save_meta(sym, meta)
             log(f"{sym}: loaded {len(pts)} older prices back to {ny_day(want_from)} with {n} request(s)")
     meta = load_meta(sym)
     if load_cfg()["defaults"]["extended"] and not meta.get("ext_from"):
         if first and last:   # days stored before extended hours were kept: add their pre-market and after hours
-            pts, n = fill(sym, max(first[0], want_from) - 1, last[0], log, ext=True)
+            pts, _, n = fill(sym, max(first[0], want_from) - 1, last[0], log, ext=True)
             pts = [p for p in pts if not in_regular(p[0])]
             merge_into(sym, pts)
             log(f"{sym}: added {len(pts)} pre-market and after-hours prices with {n} request(s)")
         meta["ext_from"] = want_from
         save_meta(sym, meta)
+    if first and last and not meta.get("vol_from"):
+        # days stored before volume was kept: Yahoo still has it for about 60 days, in coarser bars further back
+        _, vols, n = fill(sym, max(first[0], want_from) - 1, last[0], log)
+        merge_vol(sym, vols)
+        meta["vol_from"] = want_from
+        save_meta(sym, meta)
+        log(f"{sym}: added {len(vols)} volume bars with {n} request(s)")
     frm = last[0] if last else want_from
-    pts, n = fill(sym, frm, now_ms(), log)
+    lv = last_vol(sym)
+    vfrm = min(frm, lv) if lv and frm - lv < 86400000 else frm   # also the minutes since the last volume read
+    pts, vols, n = fill(sym, vfrm, now_ms(), log)
+    pts = [p for p in pts if p[0] > frm]
     append(sym, pts)
+    merge_vol(sym, vols)
     if pts:
         log(f"{sym}: filled {len(pts)} prices from {ny_day(frm)} with {n} request(s)")
     return pts
@@ -452,8 +512,9 @@ def write_hist(sym, session, days):
                 else:
                     out.append([t, p])
                 last_min = m
-    version = f"{session}-{len(out)}-{out[-1][0] if out else 0}"
-    wjs(f"hist-{sym}.js", "onHist", {"symbol": sym, "version": version, "bars": out})
+    vol = [r for d in day_files(sym) if since <= d < session for r in load_vol(sym, d)]
+    version = f"{session}-{len(out)}-{out[-1][0] if out else 0}-{len(vol)}"
+    wjs(f"hist-{sym}.js", "onHist", {"symbol": sym, "version": version, "bars": out, "vol": vol})
     return version
 
 
@@ -466,7 +527,7 @@ def prev_close(meta, session):
     return daily[max(before)][1] if before else meta.get("prevClose")
 
 
-def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, err=None, days=DEFAULTS["days"]):
+def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, err=None, days=DEFAULTS["days"], vol=None):
     prices = [p for _, p in pts]
     o, c = regular(session)
     reg = [p for t, p in pts if o <= t < c]      # high and low are the regular session's, as quoted
@@ -474,7 +535,7 @@ def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, e
     obj = {"symbol": sym, "name": meta.get("name"), "currency": meta.get("currency"),
            "prevClose": pc, "quotePrevClose": meta.get("prevClose"), "session": session,
            "high": max(reg) if reg else None, "low": min(reg) if reg else None, "regular": [o, c],
-           "points": pts, "alarms": alarms, "state": state, "every": every,
+           "points": pts, "volume": load_vol(sym, session) if vol is None else vol, "alarms": alarms, "state": state, "every": every,
            "updated": now_ms(), "error": err, "histVersion": hist_version,
            # official open/close per session, for the days the page can show
            "daily": {d: v for d, v in (meta.get("daily") or {}).items() if d >= ny_day(now_ms() - (days + 5) * 86400000)}}
@@ -538,6 +599,7 @@ class Track:
         self.days = days
         self.meta = refresh_daily(sym, days, log)
         self.err, self.next_due = None, 0
+        self.vol, self.vol_due = load_vol(sym, self.session), time.time() + VOL_EVERY
         self.configure(entry(c, sym))
 
     def configure(self, e):
@@ -554,7 +616,7 @@ class Track:
     def tick(self, t, p, prev_close, days):
         day = ny_day(t)
         if day != self.session:          # a new trading day
-            self.session, self.pts = day, []
+            self.session, self.pts, self.vol = day, [], []
             self.hist_version = write_hist(self.sym, day, days)
             for a in self.alarms:
                 a["hits"] = []
@@ -579,8 +641,22 @@ class Track:
             wjson(os.path.join(sdir(self.sym), f"hits-{self.session}.json"),
                   {akey(a): a["hits"] for a in self.alarms})
 
+    def add_vol(self, rows):
+        if rows:
+            merge_vol(self.sym, rows)
+            self.vol = load_vol(self.sym, self.session)
+
+    def refresh_vol(self, ext):
+        """The volume bars since the last one read (it may have grown since), one request."""
+        now = int(time.time())
+        frm = (self.vol[-1][0] // 1000 - 60) if self.vol else now - 7200
+        res = chart(self.sym, f"interval=1m&period1={max(frm, now - 86400)}&period2={now + 60}"
+                              + ("&includePrePost=true" if ext else ""))
+        self.add_vol(vol_bars(res))
+        self.vol_due = now + VOL_EVERY
+
     def write(self, state):
-        write_data(self.sym, days=self.days, pts=self.pts, session=self.session, meta=self.meta, alarms=self.alarms,
+        write_data(self.sym, days=self.days, pts=self.pts, vol=self.vol, session=self.session, meta=self.meta, alarms=self.alarms,
                    state=state, every=getattr(self, "shown_every", self.every), hist_version=self.hist_version, err=self.err)
 
 
@@ -749,8 +825,12 @@ def run():
         first, last = (start - PRE, end + POST) if ext else (start, end)
         if now > last + 300:
             log(f"{'after hours over' if ext else 'market closed'}, tracker exiting (history is filled up to now)")
-            for tr in tracks.values():                 # keep the official close
+            for tr in tracks.values():                 # keep the official close, and the last minutes' volume
                 tr.meta = refresh_daily(tr.sym, tr.days, log)
+                try:
+                    tr.refresh_vol(ext)
+                except Exception as ex:
+                    log(f"{tr.sym}: volume read failed: {ex}")
             shutdown("closed")
             return
         if now < first - 60:
@@ -773,7 +853,8 @@ def run():
             for tr in due:
                 every = ext_every(n, tr.every, budget)
                 try:
-                    tp = latest(tr.sym)
+                    tp, vols = latest(tr.sym)
+                    tr.add_vol(vols)
                     if tp:
                         tr.tick(tp[0], tp[1], None, c["defaults"]["days"])
                     tr.err = None
@@ -808,6 +889,14 @@ def run():
                 tr.write("tracking")
                 if tr.next_due <= now:
                     tr.next_due = (int(now) // tr.every + 1) * tr.every   # aligned, so polls coincide
+        if not outside:      # the batch request carries no volume: read it per company, now and then
+            for tr in tracks.values():
+                if time.time() >= tr.vol_due:
+                    try:
+                        tr.refresh_vol(ext)
+                    except Exception as ex:
+                        tr.vol_due = time.time() + 60
+                        log(f"{tr.sym}: volume read failed: {ex}")
         nxt = min(tr.next_due for tr in tracks.values())
         time.sleep(max(0.2, min(1.0, nxt - time.time())))
 

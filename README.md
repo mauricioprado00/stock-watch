@@ -31,6 +31,10 @@ measure.
   finest bars Yahoo still serves for that age (1-minute up to 29 days back,
   then 5-minute, hourly, daily).
 - Prices are stored per New York trading day in `store/SYMBOL/DAY.jsonl`.
+- Volume is stored per 1-minute bar in `store/SYMBOL/vol-DAY.jsonl` (time,
+  (high+low+close)/3, shares), read every 5 minutes while tracking. Yahoo has no
+  volume outside regular hours. Dragging to measure shows the average, median,
+  trimmed mean, the price with the most time spent at it, and VWAP.
 - Pre-market (04:00–09:30 New York) and after hours (16:00–20:00) are stored and
   tracked too; the page shades them, and `e` hides them. Yahoo's batch request
   has no extended-hours prices, so then each company is its own request and the

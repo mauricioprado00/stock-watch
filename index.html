@@ -356,6 +356,15 @@ function allPoints() {       // earlier days at 1 point per minute, then every p
   apCache = {key, pts: a};
   return a;
 }
+let avCache = {key: '', rows: []};
+function allVolumes() {      // volume bars [t, typical price, shares]: earlier days, then the session's
+  const h = H && H.vol || [], today = D && D.volume || [];
+  const key = `${h.length}-${h.length ? h[h.length - 1][0] : 0}-${today.length}-${today.length ? today[today.length - 1][0] : 0}`;
+  if (avCache.key === key) return avCache.rows;
+  const cut = today.length ? today[0][0] : Infinity;
+  avCache = {key, rows: h.filter(r => r[0] < cut).concat(today)};
+  return avCache.rows;
+}
 const lastAtOrBefore = (a, t) => { let lo = -1, hi = a.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; a[m][0] <= t ? lo = m : hi = m - 1; } return lo; };
 function sessionBounds(a, i) {   // a session is a run of prices without a gap of 3 hours or more
   let s = i, e = i;
@@ -741,6 +750,46 @@ function histNote(atLive, pts, multi) {
   el.style.display = 'flex';
 }
 
+// Where the price "sat" over pts[ia..ib]. Each price counts for as long as it held (until the next one,
+// at most 5 minutes so nights and weekends don't count), because live ticks come unevenly and would
+// otherwise outweigh the 1-minute bars of earlier days.
+const shares = v => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(0) + 'K' : String(v);
+function selStats(pts, ia, ib) {
+  const it = [];
+  for (let k = ia; k <= ib; k++) {
+    const dt = k < pts.length - 1 ? pts[k + 1][0] - pts[k][0] : 60000;
+    it.push([pts[k][1], Math.max(1000, Math.min(300000, dt))]);
+  }
+  const W = it.reduce((s, [, w]) => s + w, 0);
+  const mean = it.reduce((s, [p, w]) => s + p * w, 0) / W;
+  it.sort((a, b) => a[0] - b[0]);
+  // weighted average of the prices between the fractions a and b of all the time, in price order
+  const between = (a, b) => {
+    let acc = 0, sum = 0, used = 0;
+    for (const [p, w] of it) {
+      const lo = Math.max(acc, a * W), hi = Math.min(acc + w, b * W);
+      if (hi > lo) { sum += p * (hi - lo); used += hi - lo; }
+      acc += w;
+    }
+    return sum / used;
+  };
+  const median = between(.5 - 1e-9, .5 + 1e-9);
+  const trimmed = between(.1, .9);                       // drop the top and bottom 10%
+  // the tallest bar of a time-at-price histogram
+  const lo = it[0][0], hi = it[it.length - 1][0], bins = Math.max(1, Math.min(40, Math.round(it.length / 4)));
+  const bw = (hi - lo) / bins || 1, h = new Array(bins).fill(0);
+  for (const [p, w] of it) h[Math.min(bins - 1, Math.floor((p - lo) / bw))] += w;
+  const top = h.indexOf(Math.max(...h));
+  // VWAP from the volume bars that start in the span (a bar's time is its first minute)
+  const vb = allVolumes(), t0 = Math.floor(pts[ia][0] / 60000) * 60000, t1 = pts[ib][0];
+  let pv = 0, vol = 0;
+  for (let k = lastAtOrBefore(vb, t0 - 1) + 1; k < vb.length && vb[k][0] <= t1; k++) {
+    if (!showExt && extKind(vb[k][0])) continue;
+    pv += vb[k][1] * vb[k][2]; vol += vb[k][2];
+  }
+  return {mean, median, trimmed, mode: hi > lo ? lo + (top + .5) * bw : lo, vwap: vol ? pv / vol : null, vol};
+}
+
 function draw() {
   const dpr = window.devicePixelRatio || 1, W = wrap.clientWidth, Hh = wrap.clientHeight;
   if (cv.width !== W * dpr || cv.height !== Hh * dpr) { cv.width = W * dpr; cv.height = Hh * dpr; }
@@ -945,11 +994,16 @@ function draw() {
         ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.stroke();
       }
       const day = t => multi ? new Date(t).toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' : '';
+      const st = selStats(pts, ia, ib);
       const lines = [
         [`${dp >= 0 ? '+' : ''}${fmt(dp)}  (${dp >= 0 ? '+' : ''}${fmt(pc)}%)`, 'bold 15px system-ui, sans-serif', c],
         [`${fmt(la)} → ${fmt(lb)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         [`${span(pts[ib][0] - pts[ia][0])} · ${ib - ia + 1} prices`, '12px system-ui, sans-serif', '#c4c9d4'],
         [`high ${fmt(shi)} · low ${fmt(slo)}`, '12px system-ui, sans-serif', '#8a90a0'],
+        [`average ${fmt(st.mean)} · median ${fmt(st.median)}`, '12px system-ui, sans-serif', '#e6e8ee'],
+        [`trimmed mean ${fmt(st.trimmed)} · most time at ${fmt(st.mode)}`, '12px system-ui, sans-serif', '#e6e8ee'],
+        st.vol ? [`VWAP ${fmt(st.vwap)} · ${shares(st.vol)} shares`, '12px system-ui, sans-serif', '#e6e8ee']
+               : ['VWAP: no volume here (none outside regular hours)', '12px system-ui, sans-serif', '#8a90a0'],
         [`${day(pts[ia][0])}${hhmm(pts[ia][0], !multi)} → ${day(pts[ib][0])}${hhmm(pts[ib][0], !multi)}`, '12px system-ui, sans-serif', '#8a90a0']];
       const bw = Math.max(...lines.map(([t, f]) => { ctx.font = f; return ctx.measureText(t).width; })) + 20, bh = 18 + lines.length * 16;
       const top = Math.min(y(shi), y(la), y(lb));
