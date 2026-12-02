@@ -63,6 +63,54 @@
    "tracking": false,
    "every": 5,
    "since": 1796207889206
+  },
+  {
+   "symbol": "SNDK",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208652793
+  },
+  {
+   "symbol": "INTC",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208657231
+  },
+  {
+   "symbol": "IREN",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208661630
+  },
+  {
+   "symbol": "NIO",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208665288
+  },
+  {
+   "symbol": "AAL",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208669277
+  },
+  {
+   "symbol": "SPCX",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208674959
+  },
+  {
+   "symbol": "RIG",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208678258
+  },
+  {
+   "symbol": "GRAB",
+   "tracking": false,
+   "every": 5,
+   "since": 1796208681556
   }
  ]
 }
