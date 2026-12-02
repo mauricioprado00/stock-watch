@@ -37,7 +37,7 @@ While the tracker runs, the pages can add and remove alarms through a small web 
 127.0.0.1 (port in stock config). It only accepts requests carrying the random code the
 tracker writes to api.js, which only your own local pages can read.
 """
-import argparse, json, os, re, secrets, signal, subprocess, sys, threading, time, urllib.request
+import argparse, bisect, json, math, os, re, secrets, signal, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -415,13 +415,18 @@ def refresh_daily(sym, days, log=print):
     """Official open and close of each session (Yahoo's daily bars) into meta.json."""
     meta = load_meta(sym)
     try:
-        res = chart(sym, f"interval=1d&range={'3mo' if days <= 80 else '1y' if days <= 360 else '2y'}")
+        res = chart(sym, f"interval=1d&range={'3mo' if days <= 80 else '1y' if days <= 360 else '2y'}&events=split")
         q = res["indicators"]["quote"][0]
         daily = meta.get("daily", {})
         for t, o, c in zip(res.get("timestamp") or [], q["open"], q["close"]):
             if o and c:
-                daily[ny_day(t * 1000)] = [round(o, 4), round(c, 4)]
+                daily[ny_day(t * 1000)] = [round(o, 4), round(c, 4)]   # always in today's shares
         meta["daily"] = daily
+        splits = {t: r for t, r in meta.get("splits", [])}
+        for sp in ((res.get("events") or {}).get("splits") or {}).values():
+            if sp.get("numerator") and sp.get("denominator"):
+                splits[sp["date"] * 1000] = sp["numerator"] / sp["denominator"]
+        meta["splits"] = sorted([t, r] for t, r in splits.items())
         save_meta(sym, meta)
     except Exception as ex:
         log(f"{sym}: could not read daily open/close ({ex})")
@@ -475,6 +480,10 @@ def catch_up(sym, days, log=print):
     pts = [p for p in pts if p[0] > frm]
     append(sym, pts)
     merge_vol(sym, vols)
+    if not first:                    # a new company: that fill brought the volume of the whole history
+        meta = load_meta(sym)
+        meta["vol_from"] = want_from
+        save_meta(sym, meta)
     if pts:
         log(f"{sym}: filled {len(pts)} prices from {ny_day(frm)} with {n} request(s)")
     return pts
@@ -513,9 +522,55 @@ def write_hist(sym, session, days):
                     out.append([t, p])
                 last_min = m
     vol = [r for d in day_files(sym) if since <= d < session for r in load_vol(sym, d)]
-    version = f"{session}-{len(out)}-{out[-1][0] if out else 0}-{len(vol)}"
+    meta = load_meta(sym)
+    fix = split_fix(meta)
+    if fix:
+        out, vol = fix(out, vol)
+    version = f"{session}-{len(out)}-{out[-1][0] if out else 0}-{len(vol)}-{len(meta.get('splits') or [])}"
     wjs(f"hist-{sym}.js", "onHist", {"symbol": sym, "version": version, "bars": out, "vol": vol})
     return version
+
+
+def split_fix(meta):
+    """After a split, Yahoo's minute bars are unreliable: a bar before it comes in today's
+    shares only when the request reaches past the split, a bar after it can come back in the
+    old shares, and volume is never converted. Returns fix(pts, vol) -> (pts, vol) in today's
+    shares, or None when there was no split. Each price is set to whichever reading (as is,
+    or times or divided by a split ratio) lands nearest that day's official close (the daily
+    bars are always in today's shares); volume before a split is multiplied by its ratio."""
+    splits, daily = meta.get("splits") or [], meta.get("daily") or {}
+    if not splits or not daily:
+        return None
+    cands = {1.0}
+    for _, r in splits:
+        cands |= {c * r for c in cands} | {c / r for c in cands}
+    days = sorted(daily)
+    ref_of, small = {}, all(abs(math.log(r)) < 0.7 for _, r in splits)   # 2:1 or finer
+
+    def ref(day):
+        if day not in ref_of:
+            i = bisect.bisect_right(days, day) - 1
+            ref_of[day] = daily[days[i]][1] if i >= 0 else daily[days[0]][1]
+        return ref_of[day]
+
+    def factor(t, p):
+        return min(cands, key=lambda f: abs(math.log(p / f / ref(ny_day(t)))))
+
+    def fix(pts, vol):
+        f = [factor(t, p) for t, p in pts]
+        if small:   # close ratios: one reading per day, by majority, so a wild minute can't flip alone
+            by_day = {}
+            for (t, _), x in zip(pts, f):
+                by_day.setdefault(ny_day(t), []).append(x)
+            pick = {d: max(set(xs), key=xs.count) for d, xs in by_day.items()}
+            f = [pick[ny_day(t)] for t, _ in pts]
+        out_p = [[t, round(p / x, 4)] for (t, p), x in zip(pts, f)]
+        out_v = []
+        for t, typ, v in vol:
+            later = math.prod(r for ts, r in splits if ts > t)
+            out_v.append([t, round(typ / factor(t, typ), 4), round(v * later)])
+        return out_p, out_v
+    return fix
 
 
 def prev_close(meta, session):
@@ -528,6 +583,10 @@ def prev_close(meta, session):
 
 
 def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, err=None, days=DEFAULTS["days"], vol=None):
+    vol = load_vol(sym, session) if vol is None else vol
+    fix = split_fix(meta)
+    if fix:
+        pts, vol = fix(pts, vol)
     prices = [p for _, p in pts]
     o, c = regular(session)
     reg = [p for t, p in pts if o <= t < c]      # high and low are the regular session's, as quoted
@@ -535,7 +594,7 @@ def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, e
     obj = {"symbol": sym, "name": meta.get("name"), "currency": meta.get("currency"),
            "prevClose": pc, "quotePrevClose": meta.get("prevClose"), "session": session,
            "high": max(reg) if reg else None, "low": min(reg) if reg else None, "regular": [o, c],
-           "points": pts, "volume": load_vol(sym, session) if vol is None else vol, "alarms": alarms, "state": state, "every": every,
+           "points": pts, "volume": vol, "alarms": alarms, "state": state, "every": every,
            "updated": now_ms(), "error": err, "histVersion": hist_version,
            # official open/close per session, for the days the page can show
            "daily": {d: v for d, v in (meta.get("daily") or {}).items() if d >= ny_day(now_ms() - (days + 5) * 86400000)}}
