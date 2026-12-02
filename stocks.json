@@ -26,91 +26,91 @@
    "symbol": "COST",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "ANT",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "NVDA",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "AAPL",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "MSFT",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "AMZN",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "AMD",
    "tracking": false,
    "every": 5,
-   "since": 1796207889206
+   "since": 1796247444332
   },
   {
    "symbol": "SNDK",
    "tracking": false,
    "every": 5,
-   "since": 1796208652793
+   "since": 1796247444332
   },
   {
    "symbol": "INTC",
    "tracking": false,
    "every": 5,
-   "since": 1796208657231
+   "since": 1796247444332
   },
   {
    "symbol": "IREN",
    "tracking": false,
    "every": 5,
-   "since": 1796208661630
+   "since": 1796247444332
   },
   {
    "symbol": "NIO",
    "tracking": false,
    "every": 5,
-   "since": 1796208665288
+   "since": 1796247444332
   },
   {
    "symbol": "AAL",
    "tracking": false,
    "every": 5,
-   "since": 1796208669277
+   "since": 1796247444332
   },
   {
    "symbol": "SPCX",
    "tracking": false,
    "every": 5,
-   "since": 1796208674959
+   "since": 1796247444332
   },
   {
    "symbol": "RIG",
    "tracking": false,
    "every": 5,
-   "since": 1796208678258
+   "since": 1796247444332
   },
   {
    "symbol": "GRAB",
    "tracking": false,
    "every": 5,
-   "since": 1796208681556
+   "since": 1796247444332
   }
  ]
 }
