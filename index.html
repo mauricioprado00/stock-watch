@@ -783,11 +783,17 @@ function selStats(pts, ia, ib) {
   // VWAP from the volume bars that start in the span (a bar's time is its first minute)
   const vb = allVolumes(), t0 = Math.floor(pts[ia][0] / 60000) * 60000, t1 = pts[ib][0];
   let pv = 0, vol = 0;
+  const wins = new Map();          // the regular sessions that traded in the span
   for (let k = lastAtOrBefore(vb, t0 - 1) + 1; k < vb.length && vb[k][0] <= t1; k++) {
     if (!showExt && extKind(vb[k][0])) continue;
     pv += vb[k][1] * vb[k][2]; vol += vb[k][2];
+    const w = regWin(vb[k][0]); wins.set(w[0], w);
   }
-  return {mean, median, trimmed, mode: hi > lo ? lo + (top + .5) * bw : lo, vwap: vol ? pv / vol : null, vol};
+  // shares per minute of trading: nights, weekends and holidays don't dilute it
+  let mins = 0;
+  for (const [o, c] of wins.values()) mins += Math.max(0, Math.min(c, t1 + 60000) - Math.max(o, t0)) / 60000;
+  return {mean, median, trimmed, mode: hi > lo ? lo + (top + .5) * bw : lo, vwap: vol ? pv / vol : null, vol,
+          perMin: mins >= 1 ? vol / mins : null};
 }
 
 function draw() {
@@ -1002,7 +1008,7 @@ function draw() {
         [`high ${fmt(shi)} · low ${fmt(slo)}`, '12px system-ui, sans-serif', '#8a90a0'],
         [`average ${fmt(st.mean)} · median ${fmt(st.median)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         [`trimmed mean ${fmt(st.trimmed)} · most time at ${fmt(st.mode)}`, '12px system-ui, sans-serif', '#e6e8ee'],
-        st.vol ? [`VWAP ${fmt(st.vwap)} · ${shares(st.vol)} shares`, '12px system-ui, sans-serif', '#e6e8ee']
+        st.vol ? [`VWAP ${fmt(st.vwap)} · ${shares(st.vol)} shares${st.perMin ? ` · ${shares(Math.round(st.perMin))}/min` : ''}`, '12px system-ui, sans-serif', '#e6e8ee']
                : ['VWAP: no volume here (none outside regular hours)', '12px system-ui, sans-serif', '#8a90a0'],
         [`${day(pts[ia][0])}${hhmm(pts[ia][0], !multi)} → ${day(pts[ib][0])}${hhmm(pts[ib][0], !multi)}`, '12px system-ui, sans-serif', '#8a90a0']];
       const bw = Math.max(...lines.map(([t, f]) => { ctx.font = f; return ctx.measureText(t).width; })) + 20, bh = 18 + lines.length * 16;
