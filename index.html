@@ -762,6 +762,7 @@ function selStats(pts, ia, ib) {
   }
   const W = it.reduce((s, [, w]) => s + w, 0);
   const mean = it.reduce((s, [p, w]) => s + p * w, 0) / W;
+  const geo = Math.exp(it.reduce((s, [p, w]) => s + Math.log(p) * w, 0) / W);   // average of the log prices
   it.sort((a, b) => a[0] - b[0]);
   // weighted average of the prices between the fractions a and b of all the time, in price order
   const between = (a, b) => {
@@ -792,7 +793,7 @@ function selStats(pts, ia, ib) {
   // shares per minute of trading: nights, weekends and holidays don't dilute it
   let mins = 0;
   for (const [o, c] of wins.values()) mins += Math.max(0, Math.min(c, t1 + 60000) - Math.max(o, t0)) / 60000;
-  return {mean, median, trimmed, mode: hi > lo ? lo + (top + .5) * bw : lo, vwap: vol ? pv / vol : null, vol,
+  return {mean, geo, median, trimmed, mode: hi > lo ? lo + (top + .5) * bw : lo, vwap: vol ? pv / vol : null, vol,
           perMin: mins >= 1 ? vol / mins : null};
 }
 
@@ -1006,7 +1007,7 @@ function draw() {
         [`${fmt(la)} → ${fmt(lb)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         [`${span(pts[ib][0] - pts[ia][0])} · ${ib - ia + 1} prices`, '12px system-ui, sans-serif', '#c4c9d4'],
         [`high ${fmt(shi)} · low ${fmt(slo)}`, '12px system-ui, sans-serif', '#8a90a0'],
-        [`average ${fmt(st.mean)} · median ${fmt(st.median)}`, '12px system-ui, sans-serif', '#e6e8ee'],
+        [`average ${fmt(st.mean)} · geometric ${fmt(st.geo)} · median ${fmt(st.median)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         [`trimmed mean ${fmt(st.trimmed)} · most time at ${fmt(st.mode)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         st.vol ? [`VWAP ${fmt(st.vwap)} · ${shares(st.vol)} shares${st.perMin ? ` · ${shares(Math.round(st.perMin))}/min` : ''}`, '12px system-ui, sans-serif', '#e6e8ee']
                : ['VWAP: no volume here (none outside regular hours)', '12px system-ui, sans-serif', '#8a90a0'],
