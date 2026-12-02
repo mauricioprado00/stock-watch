@@ -127,7 +127,7 @@ const $ = id => document.getElementById(id);
 const cv = $('c'), ctx = cv.getContext('2d'), wrap = $('wrap'), tip = $('tip');
 const params = new URLSearchParams(location.search);
 let SYM = (params.get('s') || '').toUpperCase();
-let sel = null, MK = [];   // drag selection: {t0, t1, dragging} as times, so it survives redraws; prices come from the line
+let sel = null, selFor = null, MK = [];   // drag selection: {t0, t1, dragging} as times, so it survives redraws; prices come from the line
 let D = null, H = null, M = null, hoverX = null, dismissedAt = 0;
 // ranges: label -> minutes. 'Day' = one whole session. Ranges of a day or more lay 1-minute bars side by side.
 const UNITS = {m: [1, 'm'], min: [1, 'm'], minute: [1, 'm'], h: [60, 'h'], hr: [60, 'h'], hour: [60, 'h'],
@@ -295,7 +295,7 @@ function buildRanges() {
   $('rangeBtns').querySelectorAll('button').forEach(b => b.onclick = () => setRange(b.dataset.r));
 }
 function setRange(l) {
-  rangeLabel = l; sel = null; buildRanges(); draw(); navRender();
+  rangeLabel = l; buildRanges(); draw(); navRender();
   if (SYM) history.replaceState(null, '', `index.html?s=${SYM}&r=${l}`);
 }
 window.onSettings = st => {
@@ -396,9 +396,9 @@ function step(dir) {
     }
   }
   viewEnd = E >= tEnd ? null : E;
-  sel = null; draw();
+  draw();
 }
-function toLive() { viewEnd = null; sel = null; draw(); }
+function toLive() { viewEnd = null; draw(); }
 let gAt = 0;   // g was pressed: the next key picks the move (gn, gp, gl)
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey || modalOpen) return;
@@ -414,10 +414,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'e') {
     showExt = !showExt; localStorage.setItem('stockwatch.ext', showExt ? 'on' : 'off');
     toast(showExt ? 'Showing pre-market and after hours (shaded).' : 'Showing regular hours only.');
-    sel = null; render(); return;
+    render(); return;
   }
   if (e.key === 'Escape' && addMode) { setAddMode(false); return; }
-  if (e.key === 'Escape' && sel) { sel = null; draw(); return; }
+  if (e.key === 'Escape' && sel) { sel = null; saveSel(); draw(); return; }
   if (e.key === '@' || e.key === '#') {                    // shorter / longer range, stops at the ends
     const list = rangeList(), i = list.indexOf(rangeLabel);
     const j = Math.max(0, Math.min(list.length - 1, i + (e.key === '#' ? 1 : -1)));
@@ -428,20 +428,57 @@ document.addEventListener('keydown', e => {
     if (next && next !== SYM) location.href = `index.html?s=${next}&r=${curRange()}`;
   }
 });
+// the selection is kept per stock in the browser, so it survives a reload
+const selKey = () => 'stockwatch.sel.' + SYM;
+function saveSel() {
+  if (sel && !sel.dragging) localStorage.setItem(selKey(), JSON.stringify({t0: sel.t0, t1: sel.t1, track: !!sel.track}));
+  else if (!sel) localStorage.removeItem(selKey());
+}
+function loadSel() {
+  if (selFor === SYM || !SYM) return;
+  selFor = SYM;
+  try { const v = JSON.parse(localStorage.getItem(selKey()) || 'null'); sel = v && v.t1 > v.t0 ? v : null; } catch { sel = null; }
+}
+// where the pointer is over the selection: 'track' (its button), 'a' / 'b' (its left / right edge), or null
+function selHit(x, y) {
+  const S = SC && SC.sel;
+  if (!sel || !S) return null;
+  const b = S.buttons.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+  if (b) return b;
+  if (y < SC.T || y > SC.T + SC.ph) return null;
+  const da = Math.abs(x - S.xa), db = Math.abs(x - S.xb);
+  if (Math.min(da, db) > 6) return null;
+  return db <= da ? 'b' : 'a';
+}
 cv.addEventListener('mousedown', e => {
   if (addMode || e.button !== 0 || !SC) return;
   const px = Math.max(SC.L, Math.min(SC.L + SC.pw, e.offsetX)), py = Math.max(SC.T, Math.min(SC.T + SC.ph, e.offsetY));
-  const t = SC.tAt(px);
-  sel = {t0: t, t1: t, dragging: true, x0: e.offsetX, y0: e.offsetY, had: !!sel};
+  const t = SC.tAt(px), hit = selHit(e.offsetX, e.offsetY);
+  if (hit && hit.act) { hit.act(); e.preventDefault(); draw(); saveSel(); return; }   // a button in the box
+  if (hit) {        // move one end: the other one stays put, as t0
+    const keep = hit === 'a' ? SC.sel.tb : SC.sel.ta;
+    sel = {t0: keep, t1: t, dragging: true, x0: e.offsetX, y0: e.offsetY, had: true, resize: {...sel}};
+  } else sel = {t0: t, t1: t, dragging: true, x0: e.offsetX, y0: e.offsetY, had: !!sel};
   e.preventDefault();
 });
 window.addEventListener('mouseup', e => {
   if (!sel || !sel.dragging) return;
   sel.dragging = false;
   const r = cv.getBoundingClientRect();
-  if (Math.abs(e.clientX - r.left - sel.x0) < 4 && Math.abs(e.clientY - r.top - sel.y0) < 4) {   // a click, not a drag
+  const still = Math.abs(e.clientX - r.left - sel.x0) < 4 && Math.abs(e.clientY - r.top - sel.y0) < 4;
+  if (sel.resize) {                   // an end was grabbed: a click without moving leaves the selection as it was
+    const before = sel.resize;
+    if (still) sel = {...before, dragging: false};
+    else {
+      const t0 = Math.min(sel.t0, sel.t1), t1 = Math.max(sel.t0, sel.t1);
+      sel = {t0, t1, dragging: false, track: before.track && t1 >= before.t1};   // pulling the right end back stops tracking
+    }
+    draw(); saveSel(); return;
+  }
+  if (sel.t0 > sel.t1) [sel.t0, sel.t1] = [sel.t1, sel.t0];
+  if (still) {   // a click, not a drag
     const had = sel.had, x0 = sel.x0, y0 = sel.y0;
-    sel = null;
+    sel = null; saveSel();
     if (!had) {                       // with a selection, a click only clears it; otherwise it's about markers
       const hitM = MK.find(k => Math.hypot(k.x - x0, k.y - y0) < 9 ||
                                (x0 >= k.bx && x0 <= k.bx + k.bw && y0 >= k.by && y0 <= k.by + k.bh));
@@ -449,10 +486,12 @@ window.addEventListener('mouseup', e => {
       else if (SC) { const p = SC.pointAt(x0); if (p) openMarker(null, p); }
     }
   }
-  draw();
+  draw(); saveSel();
 });
 cv.addEventListener('mousemove', e => {
   hoverX = e.offsetX; hoverY = e.offsetY;
+  const hit = sel && !sel.dragging && !addMode ? selHit(e.offsetX, e.offsetY) : null;
+  cv.style.cursor = sel && sel.dragging && sel.resize ? 'ew-resize' : hit && hit.act ? 'pointer' : hit ? 'ew-resize' : '';
   if (sel && sel.dragging && SC) {
     const px = Math.max(SC.L, Math.min(SC.L + SC.pw, e.offsetX)), py = Math.max(SC.T, Math.min(SC.T + SC.ph, e.offsetY));
     sel.t1 = SC.tAt(px);
@@ -794,7 +833,9 @@ function selStats(pts, ia, ib) {
   let mins = 0;
   for (const [o, c] of wins.values()) mins += Math.max(0, Math.min(c, t1 + 60000) - Math.max(o, t0)) / 60000;
   return {mean, geo, median, trimmed, mode: hi > lo ? lo + (top + .5) * bw : lo, vwap: vol ? pv / vol : null, vol,
-          perMin: mins >= 1 ? vol / mins : null};
+          perMin: mins >= 1 ? vol / mins : null,
+          // nothing yet because the span is newer than the last volume read, not because it's outside regular hours
+          pending: !vol && t1 > (vb.length ? vb[vb.length - 1][0] : 0) && (!extKind(t1) || !extKind(t0))};
 }
 
 function draw() {
@@ -979,13 +1020,24 @@ function draw() {
   }
   ctx.restore();
 
-  if (sel) {
-    // snap both ends to the line; highlight the area under it in between
-    let ia = near(Math.min(sel.t0, sel.t1)), ib = near(Math.max(sel.t0, sel.t1));
-    if (ib > ia || sel.dragging) {
-      const la = pts[ia][1], lb = pts[ib][1], dp = lb - la, pc = dp / la * 100, c = dp >= 0 ? '#2fbf71' : '#f0524f';
+  if (SC) SC.sel = null;
+  loadSel();
+  const A = allPoints();             // the selection's figures come from every price, whatever the view shows
+  if (sel && sel.track && !sel.dragging && A.length) sel.t1 = A[A.length - 1][0];   // tracking: follow the latest price
+  if (sel && A.length) {
+    // snap both ends to prices; highlight the part that falls in this view
+    const nearA = t => { let i = Math.max(0, lastAtOrBefore(A, t));
+                         if (i < A.length - 1 && Math.abs(A[i + 1][0] - t) < Math.abs(A[i][0] - t)) i++; return i; };
+    const ja = nearA(Math.min(sel.t0, sel.t1)), jb = nearA(Math.max(sel.t0, sel.t1));
+    const ta = A[ja][0], tb = A[jb][0];
+    const ia = lastAtOrBefore(pts, ta - 1) + 1, ib = lastAtOrBefore(pts, tb);     // view indices inside the selection
+    const inA = ta >= pts[0][0] && ta <= pts[n - 1][0], inB = tb >= pts[0][0] && tb <= pts[n - 1][0];
+    if ((jb > ja || sel.dragging) && ib >= ia) {
+      const la = A[ja][1], lb = A[jb][1], dp = lb - la, pc = dp / la * 100, c = dp >= 0 ? '#2fbf71' : '#f0524f';
       let shi = -Infinity, slo = Infinity;
-      for (let k = ia; k <= ib; k++) { if (pts[k][1] > shi) shi = pts[k][1]; if (pts[k][1] < slo) slo = pts[k][1]; }
+      for (let k = ja; k <= jb; k++) { if (A[k][1] > shi) shi = A[k][1]; if (A[k][1] < slo) slo = A[k][1]; }
+      let vhi = -Infinity, vlo = Infinity;   // of the part on screen, to place the box
+      for (let k = ia; k <= ib; k++) { if (pts[k][1] > vhi) vhi = pts[k][1]; if (pts[k][1] < vlo) vlo = pts[k][1]; }
       ctx.save();
       ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
       const body = () => { ctx.beginPath(); for (let k = ia; k <= ib; k++) k === ia ? ctx.moveTo(xi(k), y(pts[k][1])) : ctx.lineTo(xi(k), y(pts[k][1])); };
@@ -993,35 +1045,68 @@ function draw() {
       g.addColorStop(0, c + '70'); g.addColorStop(1, c + '18');
       body(); ctx.lineTo(xi(ib), T + ph); ctx.lineTo(xi(ia), T + ph); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
       body(); ctx.strokeStyle = c; ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.stroke();
+      const ends = [[inA, ia], [inB, ib]].filter(([inside]) => inside).map(([, k]) => k);   // only ends that are on screen
       ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
-      for (const k of [ia, ib]) { ctx.beginPath(); ctx.moveTo(xi(k), T); ctx.lineTo(xi(k), T + ph); ctx.stroke(); }
+      for (const k of ends) { ctx.beginPath(); ctx.moveTo(xi(k), T); ctx.lineTo(xi(k), T + ph); ctx.stroke(); }
       ctx.setLineDash([]);
-      for (const k of [ia, ib]) {
+      for (const k of ends) {
         ctx.fillStyle = '#0f1115'; ctx.beginPath(); ctx.arc(xi(k), y(pts[k][1]), 5, 0, 7); ctx.fill();
         ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.stroke();
       }
-      const day = t => multi ? new Date(t).toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' : '';
-      const st = selStats(pts, ia, ib);
+      const day = t => multi || nyDay(ta) !== nyDay(tb) ? new Date(t).toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' : '';
+      const st = selStats(A, ja, jb);
       const lines = [
         [`${dp >= 0 ? '+' : ''}${fmt(dp)}  (${dp >= 0 ? '+' : ''}${fmt(pc)}%)`, 'bold 15px system-ui, sans-serif', c],
         [`${fmt(la)} → ${fmt(lb)}`, '12px system-ui, sans-serif', '#e6e8ee'],
-        [`${span(pts[ib][0] - pts[ia][0])} · ${ib - ia + 1} prices`, '12px system-ui, sans-serif', '#c4c9d4'],
+        [`${span(tb - ta)} · ${jb - ja + 1} prices`, '12px system-ui, sans-serif', '#c4c9d4'],
         [`high ${fmt(shi)} · low ${fmt(slo)}`, '12px system-ui, sans-serif', '#8a90a0'],
         [`average ${fmt(st.mean)} · geometric ${fmt(st.geo)} · median ${fmt(st.median)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         [`trimmed mean ${fmt(st.trimmed)} · most time at ${fmt(st.mode)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         st.vol ? [`VWAP ${fmt(st.vwap)} · ${shares(st.vol)} shares${st.perMin ? ` · ${shares(Math.round(st.perMin))}/min` : ''}`, '12px system-ui, sans-serif', '#e6e8ee']
-               : ['VWAP: no volume here (none outside regular hours)', '12px system-ui, sans-serif', '#8a90a0'],
-        [`${day(pts[ia][0])}${hhmm(pts[ia][0], !multi)} → ${day(pts[ib][0])}${hhmm(pts[ib][0], !multi)}`, '12px system-ui, sans-serif', '#8a90a0']];
+               : [st.pending ? 'VWAP: volume not read yet (every 5 min)' : 'VWAP: no volume here (none outside regular hours)',
+                  '12px system-ui, sans-serif', '#8a90a0'],
+        [`${day(ta)}${hhmm(ta, !multi)} → ${sel.track ? 'now' : day(tb) + hhmm(tb, !multi)}`, '12px system-ui, sans-serif', '#8a90a0']];
+      // the right end at or near the latest price (within 3 minutes, or 24 px on screen):
+      // offer to move it there and keep it there as prices come in
+      const canTrack = !sel.dragging && (sel.track || A[A.length - 1][0] - tb <= 180000 || (atLive && inB && xi(n - 1) - xi(ib) <= 24));
+      if (canTrack) lines.push([sel.track ? '● tracking current · click to stop' : '▸ track current',
+                                'bold 12px system-ui, sans-serif', sel.track ? c : '#4da3ff', () => { sel.track = !sel.track; }]);
+      // an end near a marker (same reach as above): offer to move it onto the marker
+      if (!sel.dragging) {
+        const nearMk = (m, t, inView, k) => m.t !== t && (Math.abs(m.t - t) <= 180000 ||
+                       (inView && m.t >= pts[0][0] && m.t <= pts[n - 1][0] && Math.abs(tx(m.t) - xi(k)) <= 24));
+        const ms = ((entryOf(SYM) || {}).markers || []).filter(m => m.t > 0);
+        const pick = (t, inView, k) => ms.filter(m => nearMk(m, t, inView, k)).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t))[0];
+        const at = m => `“${m.label}” ${day(m.t)}${hhmm(m.t)}`;
+        const mA = pick(ta, inA, ia), mB = sel.track ? null : pick(tb, inB, ib);
+        if (mA && mA.t < tb) lines.push([`◆ start at marker ${at(mA)}`, 'bold 12px system-ui, sans-serif', '#4da3ff',
+                                         () => { sel.t0 = mA.t; sel.t1 = tb; }]);
+        if (mB && mB.t > ta) lines.push([`◆ end at marker ${at(mB)}`, 'bold 12px system-ui, sans-serif', '#4da3ff',
+                                         () => { sel.t0 = ta; sel.t1 = mB.t; sel.track = false; }]);
+      }
       const bw = Math.max(...lines.map(([t, f]) => { ctx.font = f; return ctx.measureText(t).width; })) + 20, bh = 18 + lines.length * 16;
-      const top = Math.min(y(shi), y(la), y(lb));
+      const top = y(vhi);
       let bx = (xi(ia) + xi(ib)) / 2 - bw / 2, by = top - bh - 12;
-      if (by < T) by = Math.min(T + ph - bh, Math.max(y(la), y(lb)) + 14);
+      if (by < T) by = Math.min(T + ph - bh, y(vlo) + 14);
       bx = Math.max(L, Math.min(L + pw - bw, bx));
       ctx.fillStyle = '#171a21f2'; ctx.strokeStyle = c; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 7); ctx.fill(); ctx.stroke();
       ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       lines.forEach(([t, f, col], k) => { ctx.font = f; ctx.fillStyle = col; ctx.fillText(t, bx + 10, by + 8 + k * 16 + (k ? 2 : 0)); });
+      const buttons = [];            // lines with an action are buttons
+      lines.forEach(([t, f, col, act], k) => {
+        if (!act) return;
+        const ty = by + 8 + k * 16 + 2;
+        ctx.font = f; const b = {x: bx + 4, y: ty - 3, w: ctx.measureText(t).width + 12, h: 18, act};
+        ctx.strokeStyle = col + '80'; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 4); ctx.stroke();
+        buttons.push(b);
+      });
+      SC.sel = {xa: inA ? xi(ia) : -1e9, xb: inB ? xi(ib) : -1e9, ta, tb, buttons};
       ctx.restore();
+    } else if (jb > ja && !sel.dragging) {   // kept, but nothing of it in this view: say where it is
+      const d = t => new Date(t).toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + hhmm(t);
+      ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillStyle = '#8a90a0';
+      ctx.fillText(`selection ${d(ta)} → ${sel.track ? 'now' : d(tb)} is ${tb < pts[0][0] ? 'earlier' : 'later'} · Esc clears`, L + pw - 6, T + 4);
     }
     if (sel.dragging) { tip.style.display = 'none'; return; }
   }
