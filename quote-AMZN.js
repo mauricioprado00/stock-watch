@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"AMZN","price":252.1882,"prevClose":255.39,"state":"tracking","every":14,"updated":1795554742149,"alarmHit":false});
+window.onQuote({"symbol":"AMZN","price":261.59,"prevClose":262.48,"state":"stopped","every":5,"updated":1796207889647,"alarmHit":true});

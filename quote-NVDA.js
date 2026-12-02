@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"NVDA","price":154.35,"prevClose":165.05,"state":"tracking","every":14,"updated":1795554741091,"alarmHit":false});
+window.onQuote({"symbol":"NVDA","price":152.8,"prevClose":156.67,"state":"stopped","every":5,"updated":1796207889467,"alarmHit":false});

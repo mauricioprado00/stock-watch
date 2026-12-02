@@ -15,6 +15,8 @@
    "2h",
    "4h",
    "Day",
+   "2d",
+   "4d",
    "1W",
    "4W"
   ]
@@ -22,39 +24,45 @@
  "symbols": [
   {
    "symbol": "COST",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1795554705659
+   "since": 1796207889206
   },
   {
    "symbol": "ANT",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1795554705659
+   "since": 1796207889206
   },
   {
    "symbol": "NVDA",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1795554705659
+   "since": 1796207889206
   },
   {
    "symbol": "AAPL",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1795554705659
+   "since": 1796207889206
   },
   {
    "symbol": "MSFT",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1795554705659
+   "since": 1796207889206
   },
   {
    "symbol": "AMZN",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1795554705659
+   "since": 1796207889206
+  },
+  {
+   "symbol": "AMD",
+   "tracking": false,
+   "every": 5,
+   "since": 1796207889206
   }
  ]
 }
