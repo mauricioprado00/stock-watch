@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"SPCX","price":139.05,"prevClose":137.5,"state":"stopped","every":5,"updated":1796247446077,"alarmHit":false});
+window.onQuote({"symbol":"SPCX","price":139.0066,"prevClose":139.87,"state":"tracking","every":36,"updated":1796333440713,"alarmHit":false});

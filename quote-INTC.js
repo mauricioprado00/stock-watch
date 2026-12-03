@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"INTC","price":60.55,"prevClose":62.54,"state":"stopped","every":5,"updated":1796247445743,"alarmHit":false});
+window.onQuote({"symbol":"INTC","price":63.15,"prevClose":60.5,"state":"tracking","every":36,"updated":1796333439116,"alarmHit":false});

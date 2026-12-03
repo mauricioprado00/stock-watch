@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"MSFT","price":473.88,"prevClose":475.46,"state":"stopped","every":5,"updated":1796247444991,"alarmHit":false});
+window.onQuote({"symbol":"MSFT","price":467.36,"prevClose":476.54,"state":"tracking","every":36,"updated":1796333437751,"alarmHit":false});

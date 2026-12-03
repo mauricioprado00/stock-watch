@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"GRAB","price":2.8588,"prevClose":2.85,"state":"stopped","every":5,"updated":1796247446209,"alarmHit":false});
+window.onQuote({"symbol":"GRAB","price":2.85,"prevClose":2.86,"state":"tracking","every":36,"updated":1796333441353,"alarmHit":false});
