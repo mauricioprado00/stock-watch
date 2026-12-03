@@ -24,99 +24,99 @@
  "symbols": [
   {
    "symbol": "COST",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "ANT",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "NVDA",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "AAPL",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "MSFT",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "AMZN",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "AMD",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "SNDK",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "INTC",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "IREN",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "NIO",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "AAL",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "SPCX",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "RIG",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "GRAB",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   },
   {
    "symbol": "CRWD",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796333388415
+   "since": 1796334158913
   }
  ]
 }

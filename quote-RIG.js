@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"RIG","price":4.91,"prevClose":5.0,"state":"tracking","every":36,"updated":1796333441020,"alarmHit":false});
+window.onQuote({"symbol":"RIG","price":4.9168,"prevClose":5.0,"state":"stopped","every":5,"updated":1796334160362,"alarmHit":false});
