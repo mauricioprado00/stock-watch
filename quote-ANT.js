@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"ANT","price":121.05,"prevClose":111.78,"state":"stopped","every":5,"updated":1796334159121,"alarmHit":true});
+window.onQuote({"symbol":"ANT","price":120.6786,"prevClose":111.78,"state":"stopped","every":5,"updated":1796339457702,"alarmHit":true});
