@@ -163,9 +163,18 @@ function load(src) {
   s.onload = s.onerror = () => s.remove();
   document.head.appendChild(s);
 }
+// alarms and markers come from mine-SYM.js, which stays on this computer (not in git, not published)
+const MINE = {};
+const mineOf = s => MINE[s] || {alarms: [], markers: []};
+window.onMine = m => {
+  MINE[m.symbol] = m;
+  if (D && D.symbol === m.symbol) { D.alarms = m.alarms; render(); }
+};
 window.onFeed = d => {
   if (d.symbol !== SYM) return;
+  d.alarms = mineOf(SYM).alarms;
   D = d;
+  load(`mine-${SYM}.js`);
   if (!H || H.version !== d.histVersion) load(`hist-${SYM}.js`);
   const last = d.points.length ? d.points[d.points.length - 1][1] : null;
   Q[SYM] = {symbol: SYM, price: last, prevClose: d.prevClose, state: d.state, every: d.every, updated: d.updated,
@@ -598,7 +607,8 @@ async function api(path, body) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { loadApi(); throw new Error(j.error || `error ${r.status}`); }
   if (j.alarms) D.alarms = j.alarms.map(a => ({...a, hits: (D.alarms.find(x => x.op === a.op && x.price === a.price) || {}).hits || []}));
-  if (j.markers && entryOf(SYM)) entryOf(SYM).markers = j.markers;
+  if (j.alarms) MINE[SYM] = {...mineOf(SYM), alarms: D.alarms};
+  if (j.markers) MINE[SYM] = {...mineOf(SYM), markers: j.markers};
   render();
   if (addMode) setAddMode(true);
   return j;
@@ -1000,7 +1010,7 @@ function draw() {
 
   // markers: notes pinned to the line (e.g. where you bought)
   MK = [];
-  const ms = (entryOf(SYM) || {}).markers || [];
+  const ms = mineOf(SYM).markers || [];
   ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
   for (const m of ms) {
     if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000) continue;
@@ -1075,7 +1085,7 @@ function draw() {
       if (!sel.dragging) {
         const nearMk = (m, t, inView, k) => m.t !== t && (Math.abs(m.t - t) <= 180000 ||
                        (inView && m.t >= pts[0][0] && m.t <= pts[n - 1][0] && Math.abs(tx(m.t) - xi(k)) <= 24));
-        const ms = ((entryOf(SYM) || {}).markers || []).filter(m => m.t > 0);
+        const ms = (mineOf(SYM).markers || []).filter(m => m.t > 0);
         const pick = (t, inView, k) => ms.filter(m => nearMk(m, t, inView, k)).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t))[0];
         const at = m => `“${m.label}” ${day(m.t)}${hhmm(m.t)}`;
         const mA = pick(ta, inA, ia), mB = sel.track ? null : pick(tb, inB, ib);

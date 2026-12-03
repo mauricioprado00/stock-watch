@@ -14,3 +14,11 @@ old/
 __pycache__/
 *.tmp
 _test.html
+
+# Where alert emails go (a private address)
+mail.json
+
+# Alarms and markers, and the page files that carry them: they tell what you trade
+mine.json
+mine-*.js
+store/*/hits-*.json

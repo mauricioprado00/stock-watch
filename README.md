@@ -29,7 +29,9 @@ measure.
   20 per request) and keeps under a requests-per-hour budget.
 - When tracking starts, the gap since the last stored price is filled with the
   finest bars Yahoo still serves for that age (1-minute up to 29 days back,
-  then 5-minute, hourly, daily).
+  then 5-minute, hourly, daily). The last 7 days are also checked for holes (a request
+  that failed, a stop mid-day): any minute with no stored price, pre-market and
+  after hours included, gets Yahoo's 1-minute bar.
 - Prices are stored per New York trading day in `store/SYMBOL/DAY.jsonl`.
 - Volume is stored per 1-minute bar in `store/SYMBOL/vol-DAY.jsonl` (time,
   (high+low+close)/3, shares), read every 5 minutes while tracking. Yahoo has no
@@ -44,7 +46,14 @@ measure.
 - The page loads its data as `<script>` files, so it works straight from disk
   (`file://`). While the tracker runs it also serves a small API on 127.0.0.1
   for setting alarms and markers from the page.
-- Alarms are spoken with `~/.claude/bin/claude-done` (Piper voice).
+- Alarms and markers are kept in `mine.json` and reach the page as
+  `mine-SYMBOL.js`; both are git-ignored, as are the alarm hits
+  (`store/*/hits-DAY.json`), so the published copy shows prices only.
+- Alarms are spoken with `~/.claude/bin/claude-done` (Piper voice). With
+  `stock mail --to ADDR --account N` they are also emailed through `gic-bin`
+  (the address is kept in the git-ignored `mail.json`), followed by an email for
+  every further 2% a buy alarm's price falls, and by one when a company you bought (a marker labelled "bought", or a
+  buy alarm that went off) falls 2% within 10 minutes.
 
 ## Deploy
 

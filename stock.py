@@ -44,10 +44,15 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CFG = os.path.join(HERE, "stocks.json")
+MINE = os.path.join(HERE, "mine.json")   # alarms and markers: kept out of git (they tell what you trade)
+PRIVATE = ("alarms", "markers")
 STORE = os.path.join(HERE, "store")
 PIDF = os.path.join(HERE, "tracker.pid")
 LOG = os.path.join(HERE, "tracker.log")
 SAY = os.path.expanduser("~/.claude/bin/claude-done")
+MAIL = os.path.expanduser("~/.local/bin/gic-bin")   # Gmail CLI; `stock config --mail ADDR` turns emails on
+FAST_PCT, FAST_MIN = 2.0, 10        # falling this % within this many minutes is "falling fast"
+FALL_STEP = 2.0                     # after a buy alarm, one email per further % fallen below it
 NY = ZoneInfo("America/New_York")
 YAHOO = "https://query1.finance.yahoo.com"
 SPARK_MAX = 20                      # companies per spark request
@@ -57,6 +62,7 @@ PRE, POST = 5.5 * 3600, 4 * 3600    # pre-market 04:00-09:30, after hours until 
 EARLY_CLOSE = {"2026-11-27", "2026-12-24", "2027-11-26"}   # 13:00 New York (same list as the page)
 CFG_LOCK = threading.Lock()
 MIN_EVERY = 2
+REFILL_DAYS = 7                     # on start, holes of this many days back are filled from Yahoo
 VOL_EVERY = 300                     # seconds between reads of the session's volume (one request per company)
 # finest bars Yahoo serves by age: (interval, reaches back N days, at most N days per request)
 GRAINS = [("1m", 29, 7), ("5m", 59, 59), ("60m", 729, 729), ("1d", 36500, 3650)]
@@ -150,13 +156,26 @@ def load_cfg():
     with open(CFG) as f:
         c = json.load(f)
     c["defaults"] = {**DEFAULTS, **c.get("defaults", {})}
+    try:
+        with open(MINE) as f:
+            mine = json.load(f)
+    except (OSError, ValueError):
+        mine = {}
+    for e in c["symbols"]:          # stocks.json may still hold them from before mine.json existed
+        for k in PRIVATE:
+            e[k] = mine.get(e["symbol"], {}).get(k, e.get(k) or [])
     return c
 
 
 def save_cfg(c):
-    wjson(CFG, c, indent=1)
+    wjson(MINE, {e["symbol"]: {k: e.get(k) or [] for k in PRIVATE} for e in c["symbols"]}, indent=1)
+    wjson(CFG, {**c, "symbols": [{k: v for k, v in e.items() if k not in PRIVATE} for e in c["symbols"]]}, indent=1)
     write_symbols(c)
     write_settings(c)
+
+
+def cfg_mtime():
+    return max(os.path.getmtime(p) for p in (CFG, MINE) if os.path.exists(p))
 
 
 def write_settings(c):
@@ -239,7 +258,7 @@ def wjs(name, fn, obj):
 
 
 def write_symbols(c):
-    lst = [{k: e.get(k) for k in ("symbol", "tracking", "every", "since", "markers")} for e in c["symbols"]]
+    lst = [{k: e.get(k) for k in ("symbol", "tracking", "every", "since")} for e in c["symbols"]]
     with open(os.path.join(HERE, "symbols.js"), "w") as f:
         f.write("window.SYMBOLS = " + json.dumps(lst) + ";\n")
 
@@ -486,7 +505,25 @@ def catch_up(sym, days, log=print):
         save_meta(sym, meta)
     if pts:
         log(f"{sym}: filled {len(pts)} prices from {ny_day(frm)} with {n} request(s)")
+    if last:
+        refill(sym, max(want_from, now_ms() - REFILL_DAYS * 86400000), frm, log)
     return pts
+
+
+def refill(sym, frm, to, log=print):
+    """Fill the holes of the last days (the tracker was stopped, a request failed): Yahoo's
+    1-minute bars, pre-market and after hours included, go in only for the minutes that
+    have no stored price, so the finer prices the tracker took stay as they were."""
+    pts, vols, n = fill(sym, frm, to, log)
+    have = set()
+    for d in sorted({ny_day(t) for t, _ in pts}):
+        have |= {t // 60000 for t, _ in load_day(sym, d)}
+    new = [p for p in pts if p[0] // 60000 not in have]
+    merge_into(sym, new)
+    merge_vol(sym, vols)
+    if new:
+        log(f"{sym}: filled {len(new)} missing minutes of the last {REFILL_DAYS} days with {n} request(s)")
+    return new
 
 
 def extend_all(c, log=print, tracks=None):
@@ -594,11 +631,13 @@ def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, e
     obj = {"symbol": sym, "name": meta.get("name"), "currency": meta.get("currency"),
            "prevClose": pc, "quotePrevClose": meta.get("prevClose"), "session": session,
            "high": max(reg) if reg else None, "low": min(reg) if reg else None, "regular": [o, c],
-           "points": pts, "volume": vol, "alarms": alarms, "state": state, "every": every,
+           "points": pts, "volume": vol, "state": state, "every": every,
            "updated": now_ms(), "error": err, "histVersion": hist_version,
            # official open/close per session, for the days the page can show
            "daily": {d: v for d, v in (meta.get("daily") or {}).items() if d >= ny_day(now_ms() - (days + 5) * 86400000)}}
     wjs(f"data-{sym}.js", "onFeed", obj)
+    e = entry(load_cfg(), sym) or {}
+    wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": e.get("markers") or []})
     last = prices[-1] if prices else None
     wjs(f"quote-{sym}.js", "onQuote", {
         "symbol": sym, "price": last, "prevClose": pc, "state": state,
@@ -642,6 +681,56 @@ def log(msg):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
 
 
+MAILF = os.path.join(HERE, "mail.json")   # {"to", "account"}: kept out of git, the address is private
+
+
+def load_mail():
+    try:
+        m = json.load(open(MAILF))
+        return m if m.get("on", True) and m.get("to") else None
+    except (OSError, ValueError):
+        return None
+
+
+def cmd_mail(a):
+    m = {}
+    try:
+        m = json.load(open(MAILF))
+    except (OSError, ValueError):
+        pass
+    if a.to:
+        m.update(to=a.to, account=a.account or m.get("account") or 1, on=True)
+    elif a.account:
+        m["account"] = a.account
+    if a.state:
+        m["on"] = a.state == "on"
+    if m:
+        wjson(MAILF, m)
+        os.chmod(MAILF, 0o600)
+    cur = load_mail()
+    print(f"emails {'on: to ' + cur['to'] + ' from gic account ' + str(cur['account']) if cur else 'off'}\n"
+          f"  sent when an alarm goes off; after a buy alarm (<=) again for every {FALL_STEP:g}% it falls further;\n"
+          f"  and when a company you bought (a \"bought\" marker, or a buy alarm gone off) falls {FAST_PCT:g}% within {FAST_MIN} minutes (once per 30 min)")
+    if a.test and cur:
+        send_mail(cur["to"], cur["account"], "stock-watch: test", "Emails from the stock tracker reach you.")
+        time.sleep(15)
+
+
+def send_mail(to, account, subject, body):
+    """Sends in the background (3 tries, a minute apart) so a slow mail server never stalls the prices."""
+    def go():
+        for n in range(3):
+            try:
+                subprocess.run([MAIL, "-s", str(account), "send", "--to", to, "--subject", subject, "--body", body],
+                               check=True, capture_output=True, timeout=90)
+                log(f"mail sent: {subject}")
+                return
+            except Exception as ex:
+                log(f"mail failed (try {n + 1}): {subject}: {getattr(ex, 'stderr', b'') or ex}")
+                time.sleep(60)
+    threading.Thread(target=go, daemon=True).start()
+
+
 class Track:
     def __init__(self, sym, c):
         self.sym = sym
@@ -658,10 +747,13 @@ class Track:
         self.days = days
         self.meta = refresh_daily(sym, days, log)
         self.err, self.next_due = None, 0
+        self.falls, self.fast_at = {}, 0
         self.vol, self.vol_due = load_vol(sym, self.session), time.time() + VOL_EVERY
         self.configure(entry(c, sym))
 
     def configure(self, e):
+        # "falling fast" emails only for what you hold: a marker labelled "bought", or a buy alarm gone off
+        self.watch = any("bought" in m.get("label", "").lower() for m in e.get("markers", [])) or bool(getattr(self, "falls", {}))
         self.every = max(MIN_EVERY, int(e.get("every") or DEFAULTS["every"]))
         hits = load_hits(self.sym, self.session)
         cur = self.pts[-1][1] if self.pts else None
@@ -674,6 +766,8 @@ class Track:
 
     def tick(self, t, p, prev_close, days):
         day = ny_day(t)
+        if day < self.session:           # at the open Yahoo's batch answer still carries yesterday's close
+            return
         if day != self.session:          # a new trading day
             self.session, self.pts, self.vol = day, [], []
             self.hist_version = write_hist(self.sym, day, days)
@@ -694,11 +788,47 @@ class Track:
                 fired = True
                 subprocess.Popen([SAY, a["say"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 log(f"ALARM {self.sym} {a['op']}{a['price']} at {p}")
+                self.email(f"{self.sym} {p:,.2f}: {a['say']}", t, p,
+                           f"Alarm {a['op']} {a['price']:,.2f} went off.")
+                if a["op"] == "<=":      # a buy: follow the price down from here
+                    self.watch = True
+                    self.falls[akey(a)] = {"say": a["say"], "from": a["price"],
+                                           "next": min(a["price"], p) * (1 - FALL_STEP / 100)}
             elif not a["armed"] and rearm(a, p):
                 a["armed"] = True
+        for f in self.falls.values():
+            if p <= f["next"]:
+                pct = (p / f["from"] - 1) * 100
+                self.email(f"{self.sym} still falling: {p:,.2f}, {pct:+.1f}% below {f['from']:,.2f}", t, p,
+                           f"After the alarm \"{f['say']}\" at {f['from']:,.2f} the price kept falling.\n"
+                           f"Next email if it reaches {p * (1 - FALL_STEP / 100):,.2f}.")
+                f["next"] = p * (1 - FALL_STEP / 100)
+        if self.watch and t / 1000 - self.fast_at > 1800:
+            recent = [q for tq, q in self.pts if tq >= t - FAST_MIN * 60000]
+            top = max(recent)
+            if (1 - p / top) * 100 >= FAST_PCT:
+                self.fast_at = t / 1000
+                self.email(f"{self.sym} falling fast: {p:,.2f}, {(p / top - 1) * 100:+.1f}% in {FAST_MIN} min", t, p,
+                           f"It was {top:,.2f} within the last {FAST_MIN} minutes. (At most one of these per company every 30 min.)")
         if fired:
             wjson(os.path.join(sdir(self.sym), f"hits-{self.session}.json"),
                   {akey(a): a["hits"] for a in self.alarms})
+
+    def email(self, subject, t, p, what):
+        mail = load_mail()
+        if not mail:
+            return
+        def ago(mins):
+            old = [q for tq, q in self.pts if tq <= t - mins * 60000]
+            return f"{old[-1]:,.2f} ({(p / old[-1] - 1) * 100:+.2f}%)" if old else "—"
+        pc = self.meta.get("prevClose")
+        local = datetime.fromtimestamp(t / 1000)
+        body = (f"{what}\n\n{self.sym} {p:,.2f}"
+                + (f", {(p / pc - 1) * 100:+.2f}% since the last close ({pc:,.2f})" if pc else "") + "\n"
+                f"15 min ago: {ago(15)}\n1 hour ago: {ago(60)}\n\n"
+                f"{local:%H:%M:%S} here, {local.astimezone(NY):%H:%M} New York.\n"
+                f"Your orders are not visible to the tracker: check the broker's app to see whether one filled.\n")
+        send_mail(mail["to"], mail["account"], subject, body)
 
     def add_vol(self, rows):
         if rows:
@@ -836,9 +966,9 @@ def run():
     log("tracker started")
     start_api(load_cfg()["defaults"]["port"])
     while True:
-        if os.path.getmtime(CFG) != mtime:
+        if cfg_mtime() != mtime:
             with CFG_LOCK:
-                mtime = os.path.getmtime(CFG)
+                mtime = cfg_mtime()
                 c = load_cfg()
             BUCKET = Bucket(c["defaults"]["budget"]) if BUCKET.rate * 3600 != c["defaults"]["budget"] else BUCKET
             want = {e["symbol"]: e for e in c["symbols"] if e.get("tracking")}
@@ -1310,6 +1440,9 @@ def main():
     s = sub.add_parser("config"); s.add_argument("--every", type=int); s.add_argument("--days", type=int)
     s.add_argument("--budget", type=int); s.add_argument("--port", type=int)
     s.add_argument("--extended", choices=["on", "off"]); s.set_defaults(fn=cmd_config)
+    s = sub.add_parser("mail", help="email alerts: stock mail --to ADDR [--account N]; stock mail off; --test")
+    s.add_argument("state", nargs="?", choices=["on", "off"]); s.add_argument("--to"); s.add_argument("--account")
+    s.add_argument("--test", action="store_true"); s.set_defaults(fn=cmd_mail)
     s = sub.add_parser("_run"); s.set_defaults(fn=lambda a: run())
     a = p.parse_args()
     if not a.cmd:
