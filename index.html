@@ -41,7 +41,7 @@
                    padding:4px 10px; border-radius:6px; cursor:pointer; font:inherit; }
   #ranges button.on { color:var(--fg); border-color:var(--line); }
   #ranges button.temp { border-style:dashed; }
-  #rangeCfg { font-size:15px !important; padding:2px 9px !important; }
+  #rangeCfg, #jumpBtn { font-size:15px !important; padding:2px 9px !important; }
   #histnote { position:absolute; top:6px; left:50%; transform:translateX(-50%); display:none; gap:10px; align-items:center;
               background:#2a2112ee; border:1px solid #6b4e1c; color:#f3d9a8; padding:4px 6px 4px 12px; border-radius:8px;
               font-size:13px; white-space:nowrap; }
@@ -60,6 +60,9 @@
              color:#c4c9d4; background:#171a21e0; border:1px solid var(--grid); border-radius:10px; padding:14px 26px; display:none; }
   #offnote b { display:block; font-size:22px; letter-spacing:2px; margin-bottom:4px; }
   #offnote code { color:var(--line); }
+  #offnote .x { position:absolute; top:4px; right:8px; pointer-events:auto; cursor:pointer; background:none; border:0;
+                color:#8a90a0; font-size:18px; line-height:1; padding:2px 4px; }
+  #offnote .x:hover { color:#e6e9ef; }
   #banner { display:none; position:fixed; top:14px; left:50%; transform:translateX(-50%);
             background:var(--alarm); color:#111; font-size:28px; font-weight:800; padding:10px 34px;
             border-radius:10px; letter-spacing:2px; animation:pulse 1s infinite; cursor:pointer; z-index:5; }
@@ -79,6 +82,11 @@
   #addAlarm:hover { color:var(--fg); }
   #addAlarm.on { color:#111; border-style:solid; font-weight:600; }
   #wrap.adding canvas { cursor:crosshair; }
+  #mShow { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); }
+  #mShow button { background:var(--panel); color:var(--muted); border:1px solid #3a404d; padding:1px 9px; border-radius:12px;
+                  cursor:pointer; font:inherit; font-size:12px; }
+  #mShow button.on { color:var(--fg); border-color:#5a6273; background:#232833; }
+  #mShow button:hover { color:var(--fg); }
   #modalBg { position:fixed; inset:0; background:#0008; display:none; align-items:center; justify-content:center; z-index:10; }
   #modal { background:var(--panel); border:1px solid #333a47; border-radius:12px; padding:20px 22px; width:min(440px, 92vw);
            box-shadow:0 20px 60px #000a; }
@@ -97,6 +105,10 @@
   #modal .btns .danger { background:var(--down); border-color:var(--down); color:#1a0505; font-weight:600; }
   #modal .err { color:var(--down); font-size:13px; margin-top:10px; min-height:1em; }
   #modal .hint { color:var(--muted); font-size:12px; margin-top:8px; }
+  #modal .cats { display:flex; gap:6px; flex-wrap:wrap; }
+  #modal .cats button { font:inherit; font-size:13px; padding:5px 12px; border-radius:14px; cursor:pointer;
+                        background:#0f1115; color:var(--muted); border:1px solid #333a47; }
+  #modal .cats button.on { color:#0b1220; font-weight:600; background:var(--c); border-color:var(--c); }
   #toast { position:fixed; bottom:34px; left:50%; transform:translateX(-50%); background:#232833; border:1px solid #333a47;
            color:var(--fg); padding:8px 14px; border-radius:8px; display:none; gap:12px; align-items:center; z-index:9; }
   #toast button { background:none; border:0; color:var(--line); cursor:pointer; font:inherit; font-weight:600; }
@@ -114,13 +126,15 @@
   <span class="meta" id="range"></span>
   <span class="meta" id="alarmList"></span>
   <button id="addAlarm" title="add an alarm: click a price on the chart (key a)">+ alarm <kbd>a</kbd></button>
+  <span id="mShow" title="what markers show, on every chart"></span>
   <div id="ranges"><span id="rangeBtns" style="display:contents"></span>
+    <button id="jumpBtn" title="jump to a date (d)">📅</button>
     <button id="rangeCfg" title="customize the ranges and how much history is kept">⚙</button></div>
 </header>
 <div id="wrap"><canvas id="c"></canvas><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
-<footer><span id="upd"></span> · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>?</kbd> help · <span id="stale"></span></footer>
+<footer><span id="upd"></span> · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · <span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -155,6 +169,10 @@ const when = t => {
   return `${today ? hhmm(t) : d.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + hhmm(t)} (${rel})`;
 };
 const entryOf = s => (window.SYMBOLS || []).find(e => e.symbol === s);
+// crypto trades around the clock: no market hours, a "session" is the New York calendar day (00:00-24:00)
+const allDayOf = s => !!(entryOf(s) || {}).allDay;
+let ALLDAY = false;
+function setAllDay(v) { if (v !== ALLDAY) { ALLDAY = v; apCache.key = ''; } }
 
 // Every file is a <script> that calls back into the page: works over file://, where fetch() doesn't.
 function load(src) {
@@ -166,6 +184,27 @@ function load(src) {
 // alarms and markers come from mine-SYM.js, which stays on this computer (not in git, not published)
 const MINE = {};
 const mineOf = s => MINE[s] || {alarms: [], markers: []};
+// marker categories and their colours: [line, box background, box text]
+const MCAT = {bought: ['#3fb950', '#10291a', '#c8f2d0'], sold: ['#f85149', '#351416', '#ffd2cf'],
+              track: ['#4da3ff', '#12233a', '#cfe3ff'], other: ['#d29922', '#2e2410', '#f3dfae']};
+const MSHOW = {cat: 'category', details: 'details', price: 'price', point: 'point'};
+// what every marker shows: one setting for all charts, kept in the browser
+let mShow = (() => { try { return {cat: true, details: true, price: true, point: true, ...JSON.parse(localStorage.getItem('stockwatch.mshow') || '{}')}; }
+                     catch { return {cat: true, details: true, price: true, point: true}; } })();
+function renderMShow() {
+  $('mShow').innerHTML = 'markers: ' + Object.entries(MSHOW).map(([k, n]) =>
+    `<button data-k="${k}" class="${mShow[k] ? 'on' : ''}" title="${mShow[k] ? 'hide' : 'show'} the ${n} on every marker">${n}</button>`).join('');
+}
+function mk(m) {           // a marker in the current shape (older files may hold only {t, price, label})
+  let cat = m.cat, label = m.label || '', details = m.details || '';
+  if (!MCAT[cat]) {
+    const g = /^(bought|sold)\b\s*(.*)$/i.exec(label);
+    cat = g ? g[1].toLowerCase() : 'other';
+    if (g && !details) details = g[2];
+  }
+  if (cat !== 'other') label = cat;
+  return {t: m.t, price: m.price, cat, label: label || 'marker', details};
+}
 window.onMine = m => {
   MINE[m.symbol] = m;
   if (D && D.symbol === m.symbol) { D.alarms = m.alarms; render(); }
@@ -173,6 +212,7 @@ window.onMine = m => {
 window.onFeed = d => {
   if (d.symbol !== SYM) return;
   d.alarms = mineOf(SYM).alarms;
+  setAllDay(!!d.allDay);
   D = d;
   load(`mine-${SYM}.js`);
   if (!H || H.version !== d.histVersion) load(`hist-${SYM}.js`);
@@ -195,7 +235,7 @@ function stateOf(sym) {
   if (q.state === 'stopped') return {k: 'off', text: `not tracking · last price ${when(q.updated)}`};
   if (Date.now() - q.updated > Math.max(30000, 4000 * (q.every || 5)))
     return {k: 'off', text: `not tracking · tracker stopped ${when(q.updated)}`};
-  const xk = extKind(Date.now());
+  const xk = !allDayOf(sym) && extKind(Date.now(), false);
   return {k: 'live', text: `● live${xk ? ' · ' + EXT_NAME[xk] : ''} · every ${q.every}s`};
 }
 
@@ -226,6 +266,7 @@ const boot = setInterval(() => {               // wait for the list, then pick t
     SYM = SYMBOLS.length ? SYMBOLS[0].symbol : '';
     history.replaceState(null, '', `index.html?s=${SYM}&r=${curRange()}`);
   }
+  setAllDay(allDayOf(SYM));
   load(`data-${SYM}.js`); load(`hist-${SYM}.js`); pollAll();
   setInterval(() => load(`data-${SYM}.js`), 2000);
   setInterval(pollAll, 3000);
@@ -246,19 +287,27 @@ function nyMs(y, m, d, h, mi) {                // New York wall time -> epoch ms
   return g - (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - g);
 }
 // regular session of the New York day holding t: [open, close] epoch ms (cached per day)
+// (crypto, all = true: the whole New York day)
 const REG = new Map();
-function regWin(t) {
-  const k = Math.floor((t - 5 * 3600000) / 86400000);   // the New York date (trading hours never straddle it)
-  let w = REG.get(k);
+function winOf(k, all) {          // k: days since 1970 of a New York date
+  let w = REG.get((all ? 'a' : 'r') + k);
   if (!w) {
     const d = new Date(k * 86400000), y = d.getUTCFullYear(), m = d.getUTCMonth() + 1, dd = d.getUTCDate();
     const key = `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
-    w = [nyMs(y, m, dd, 9, 30), nyMs(y, m, dd, EARLY_CLOSE.has(key) ? 13 : 16, 0)];
-    REG.set(k, w);
+    w = all ? [nyMs(y, m, dd, 0, 0), nyMs(y, m, dd + 1, 0, 0)]
+            : [nyMs(y, m, dd, 9, 30), nyMs(y, m, dd, EARLY_CLOSE.has(key) ? 13 : 16, 0)];
+    REG.set((all ? 'a' : 'r') + k, w);
   }
   return w;
 }
-const extKind = t => { const [o, c] = regWin(t); return t < o ? 'pre' : t >= c ? 'post' : null; };
+function regWin(t, all = ALLDAY) {
+  const k = Math.floor((t - 5 * 3600000) / 86400000);   // the New York date (trading hours never straddle it)
+  let w = winOf(k, all);
+  if (all && t < w[0]) w = winOf(k - 1, all);           // the whole day does: summer time is 4 h, not 5
+  else if (all && t >= w[1]) w = winOf(k + 1, all);
+  return w;
+}
+const extKind = (t, all = ALLDAY) => { if (all) return null; const [o, c] = regWin(t, false); return t < o ? 'pre' : t >= c ? 'post' : null; };
 const EXT_NAME = {pre: 'pre-market', post: 'after hours'};
 let showExt = localStorage.getItem('stockwatch.ext') !== 'off';
 function calendarSession(now) {
@@ -279,6 +328,12 @@ const dur = ms => {
 };
 function clock() {
   const now = Date.now();
+  if (ALLDAY) {
+    const [, c] = regWin(now, true);
+    $('clock').className = '';
+    $('clock').innerHTML = `trades 24/7 · the day turns (00:00 New York) in <b>${dur(c - now)}</b>`;
+    return;
+  }
   const s = M && (M.post || M.end) * 1000 > now
     ? {start: M.start * 1000, end: M.end * 1000, pre: (M.pre || M.start) * 1000, post: (M.post || M.end) * 1000}
     : calendarSession(now);
@@ -314,6 +369,14 @@ window.onSettings = st => {
 buildRanges(); load('settings.js'); setInterval(() => load('settings.js'), 15000);
 
 $('rangeCfg').onclick = openRangeSettings;
+$('jumpBtn').onclick = () => openJump();
+renderMShow();
+$('mShow').onclick = e => {
+  const b = e.target.closest('button[data-k]'); if (!b) return;
+  mShow[b.dataset.k] = !mShow[b.dataset.k];
+  localStorage.setItem('stockwatch.mshow', JSON.stringify(mShow));
+  renderMShow(); draw();
+};
 function openRangeSettings() {
   let list = [...RANGES];
   const chips = () => list.map(l => `<span class="chip">${l}<button data-l="${l}" title="remove">×</button></span>`).join('');
@@ -377,6 +440,12 @@ function allVolumes() {      // volume bars [t, typical price, shares]: earlier 
 const lastAtOrBefore = (a, t) => { let lo = -1, hi = a.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; a[m][0] <= t ? lo = m : hi = m - 1; } return lo; };
 function sessionBounds(a, i) {   // a session is a run of prices without a gap of 3 hours or more
   let s = i, e = i;
+  if (ALLDAY) {                    // crypto: the New York calendar day
+    const [o, c] = regWin(a[i][0]);
+    while (s > 0 && a[s - 1][0] >= o) s--;
+    while (e < a.length - 1 && a[e + 1][0] < c) e++;
+    return [s, e];
+  }
   while (s > 0 && a[s][0] - a[s - 1][0] < 3 * 3600000) s--;
   while (e < a.length - 1 && a[e + 1][0] - a[e][0] < 3 * 3600000) e++;
   return [s, e];
@@ -408,6 +477,75 @@ function step(dir) {
   draw();
 }
 function toLive() { viewEnd = null; draw(); }
+// jump to a date (and a time, for ranges shorter than a day): the view then ends there
+function openJump() {
+  if (!D) return;
+  const a = allPoints();
+  if (a.length < 2) return toast('No prices stored yet.');
+  const r = parseRange(rangeLabel) || {day: true}, tEnd = a[a.length - 1][0], E0 = viewEnd ?? tEnd;
+  const pad = v => String(v).padStart(2, '0'), d0 = new Date(E0);
+  const first = nyDay(a[0][0]), last = nyDay(tEnd);
+  modal(`<h3>Jump to a date · ${SYM}</h3>
+    <label>Date</label>
+    <input id="jDate" type="date" min="${first}" max="${last}" value="${nyDay(E0)}" style="width:190px">
+    <label>Time (your clock, optional)</label>
+    <input id="jTime" type="time" value="" placeholder="${pad(d0.getHours())}:${pad(d0.getMinutes())}" style="width:140px"
+      ${r.day ? 'disabled title="Day always shows the whole session"' : ''}>
+    <div class="hint">Prices are stored from ${first} to ${last}.
+      ${r.day ? 'Day shows that date’s whole session.' : `The ${rangeLabel} view ends at that time; with no time, at the end of that day.`}
+      Enter jumps · Esc cancels · ${'<kbd>g</kbd><kbd>l</kbd>'} goes back to live</div>
+    <div class="err"></div>
+    <div class="btns"><button data-cancel>Cancel</button><button class="primary" data-ok>Jump</button></div>`,
+    async () => {
+      const v = $('jDate').value;
+      if (!/^\d{4}-\d\d-\d\d$/.test(v)) throw new Error('Pick a date.');
+      const [y, m, dd] = v.split('-').map(Number);
+      const tm = !r.day && $('jTime').value;
+      let E = tm ? new Date(`${v}T${tm}`).getTime() : (ALLDAY ? nyMs(y, m, dd, 23, 59) : nyMs(y, m, dd, 20, 0));   // no time: the end of after hours (crypto: of the day)
+      if (E < a[0][0]) throw new Error(`Prices start on ${first}.`);
+      const i = lastAtOrBefore(a, E);
+      if (!a.some(p => nyDay(p[0]) === v)) toast(`No prices on ${v} (a weekend, a holiday or a gap): showing the last session before it.`);
+      else if (!r.day && i >= 0 && a[i][0] <= E - r.minutes * 60000) toast('Nothing traded at that time: showing the last prices before it.');
+      viewEnd = E >= tEnd ? null : E;
+      draw();
+    });
+}
+// slide the window by ms (negative = back in time), skipping over nights and weekends with no prices
+function pan(ms) {
+  if (!D || !ms) return;
+  const r = parseRange(rangeLabel), a = allPoints();
+  if (!r || r.day || a.length < 2) return;
+  const R = r.minutes * 60000, tEnd = a[a.length - 1][0];
+  let E = (viewEnd ?? tEnd) + ms;
+  if (ms < 0) {
+    const i = lastAtOrBefore(a, E);
+    const first = Math.min(tEnd, a[0][0] + R);             // the window can't start before the stored history
+    if (E < first) {
+      if ((viewEnd ?? tEnd) <= first) return toast('That’s the start of the stored history.');
+      E = first;
+    } else if (i >= 0 && a[i][0] <= E - R) E = a[i][0];   // nothing traded in the window: jump to the last price before it
+  } else if (E < tEnd) {
+    const i = lastAtOrBefore(a, E), j = i + 1;
+    if (i >= 0 && a[i][0] <= E - R && j < a.length) E = Math.min(tEnd, a[j][0] + Math.abs(ms));   // jump the gap
+  }
+  viewEnd = E >= tEnd ? null : E;
+  if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = 0; draw(); });
+}
+let panRaf = 0, wheelAcc = 0, wheelAt = 0;
+cv.addEventListener('wheel', e => {
+  if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;   // vertical scrolling: leave it to the page
+  e.preventDefault();
+  const r = parseRange(rangeLabel);
+  if (!r) return;
+  const px = e.deltaMode === 1 ? e.deltaX * 16 : e.deltaMode === 2 ? e.deltaX * 400 : e.deltaX;
+  if (r.day) {                     // one session per screen: a long swipe turns the page
+    if (Date.now() - wheelAt > 400) wheelAcc = 0;
+    wheelAt = Date.now(); wheelAcc += px;
+    if (Math.abs(wheelAcc) >= 120) { const d = Math.sign(wheelAcc); wheelAcc = 0; wheelAt = Date.now() + 600; step(d); }
+    return;
+  }
+  pan(px / ((SC && SC.pw) || cv.clientWidth || 800) * r.minutes * 60000);
+}, {passive: false});
 let gAt = 0;   // g was pressed: the next key picks the move (gn, gp, gl)
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.altKey || e.metaKey || modalOpen) return;
@@ -418,6 +556,13 @@ document.addEventListener('keydown', e => {
     if (e.key === 'l') return toLive();
   }
   if (e.key === 'g') { gAt = Date.now(); return; }
+  if (e.key === 'd') { e.preventDefault(); openJump(); return; }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+    e.preventDefault();
+    const dir = e.key === 'ArrowLeft' ? -1 : 1, r = parseRange(rangeLabel);
+    if (e.shiftKey || !r || r.day) return step(dir);           // a whole period
+    return pan(dir * r.minutes * 60000 / 10);                   // a tenth of the range
+  }
   if (e.key === '?') { showHelp(); return; }
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'e') {
@@ -459,7 +604,12 @@ function selHit(x, y) {
   if (Math.min(da, db) > 6) return null;
   return db <= da ? 'b' : 'a';
 }
+// the price axis (right of the chart): drag up to stretch the prices, down to squeeze them; double-click: automatic again
+let yZoom = 1, yDrag = null;
+const onAxis = x => SC && x > SC.L + SC.pw;
+cv.addEventListener('dblclick', e => { if (onAxis(e.offsetX) && yZoom !== 1) { yZoom = 1; draw(); } });
 cv.addEventListener('mousedown', e => {
+  if (!addMode && e.button === 0 && onAxis(e.offsetX)) { yDrag = {y0: e.clientY, z0: yZoom}; e.preventDefault(); return; }
   if (addMode || e.button !== 0 || !SC) return;
   const px = Math.max(SC.L, Math.min(SC.L + SC.pw, e.offsetX)), py = Math.max(SC.T, Math.min(SC.T + SC.ph, e.offsetY));
   const t = SC.tAt(px), hit = selHit(e.offsetX, e.offsetY);
@@ -470,7 +620,13 @@ cv.addEventListener('mousedown', e => {
   } else sel = {t0: t, t1: t, dragging: true, x0: e.offsetX, y0: e.offsetY, had: !!sel};
   e.preventDefault();
 });
+window.addEventListener('mousemove', e => {
+  if (!yDrag) return;
+  yZoom = Math.max(0.05, Math.min(20, yDrag.z0 * Math.exp((e.clientY - yDrag.y0) * 0.006)));
+  draw();
+});
 window.addEventListener('mouseup', e => {
+  if (yDrag) { yDrag = null; return; }
   if (!sel || !sel.dragging) return;
   sel.dragging = false;
   const r = cv.getBoundingClientRect();
@@ -500,7 +656,8 @@ window.addEventListener('mouseup', e => {
 cv.addEventListener('mousemove', e => {
   hoverX = e.offsetX; hoverY = e.offsetY;
   const hit = sel && !sel.dragging && !addMode ? selHit(e.offsetX, e.offsetY) : null;
-  cv.style.cursor = sel && sel.dragging && sel.resize ? 'ew-resize' : hit && hit.act ? 'pointer' : hit ? 'ew-resize' : '';
+  cv.style.cursor = yDrag || (!addMode && !(sel && sel.dragging) && onAxis(e.offsetX)) ? 'ns-resize'
+    : sel && sel.dragging && sel.resize ? 'ew-resize' : hit && hit.act ? 'pointer' : hit ? 'ew-resize' : '';
   if (sel && sel.dragging && SC) {
     const px = Math.max(SC.L, Math.min(SC.L + SC.pw, e.offsetX)), py = Math.max(SC.T, Math.min(SC.T + SC.ph, e.offsetY));
     sel.t1 = SC.tAt(px);
@@ -616,12 +773,17 @@ async function api(path, body) {
 
 function openMarker(m, p) {
   const isNew = !m, t = isNew ? p[0] : m.t, price = isNew ? p[1] : m.price;
+  const cur = isNew ? mk({t, price, cat: 'bought'}) : mk(m);
   const when = new Date(t).toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ' ' + hhmm(t, true);
-  modal(`<h3><span class="sw" style="background:#4da3ff;border-radius:50%;width:12px;height:12px"></span>
+  modal(`<h3><span class="sw" id="mSw" style="border-radius:50%;width:12px;height:12px"></span>
       ${isNew ? 'New marker' : 'Marker'} · ${SYM}</h3>
     <div class="meta">${when}</div>
-    <label>Label</label>
-    <input id="mLabel" maxlength="80" value="${esc(isNew ? 'bought' : m.label)}">
+    <label>Category</label>
+    <div class="cats">${Object.keys(MCAT).map(c => `<button type="button" data-cat="${c}" style="--c:${MCAT[c][0]}">${c}</button>`).join('')}</div>
+    <input id="mLabel" maxlength="80" placeholder="your own category, e.g. watch, news, target" style="margin-top:8px"
+      value="${esc(cur.cat === 'other' && cur.label !== 'marker' ? cur.label : '')}">
+    <label>Details</label>
+    <input id="mDetails" maxlength="200" placeholder="e.g. 25 shares · $2,218.33" value="${esc(cur.details)}">
     <label>Price</label>
     <input id="mMPrice" type="number" step="0.01" value="${(+price).toFixed(2)}" style="width:160px">
     <div class="hint">Enter saves · Esc cancels · the price starts at the line; change it to what you paid</div>
@@ -631,17 +793,29 @@ function openMarker(m, p) {
     async () => {
       const pr = parseFloat($('mMPrice').value);
       if (!(pr > 0)) throw new Error('Enter a price.');
-      await api('/marker', {t, price: pr, label: $('mLabel').value.trim() || 'marker'});
+      const label = $('mLabel').value.trim();
+      if (cat === 'other' && !label) throw new Error('Type your own category, or pick one of the others.');
+      await api('/marker', {t, price: pr, cat, label: cat === 'other' ? label : cat, details: $('mDetails').value.trim()});
       toast(isNew ? 'Marker added' : 'Marker saved');
     });
+  let cat = cur.cat;
+  const pickCat = c => {
+    cat = c;
+    document.querySelectorAll('#modal [data-cat]').forEach(b => b.classList.toggle('on', b.dataset.cat === c));
+    $('mLabel').style.display = c === 'other' ? '' : 'none';
+    $('mSw').style.background = MCAT[c][0];
+    if (c === 'other') $('mLabel').focus();
+  };
+  document.querySelectorAll('#modal [data-cat]').forEach(b => b.onclick = () => pickCat(b.dataset.cat));
+  pickCat(cat);
   if (!isNew) $('mDel').onclick = async () => {
     try {
       await api('/marker/remove', {t});
       $('modal').querySelector('[data-cancel]').click();
-      toast('Marker deleted', 'Undo', () => api('/marker', {t, price: m.price, label: m.label}));
+      toast('Marker deleted', 'Undo', () => api('/marker', cur));
     } catch (err) { $('modal').querySelector('.err').textContent = err.message; }
   };
-  $('mLabel').focus(); $('mLabel').select();
+  const f = cat === 'other' ? $('mLabel') : $('mDetails'); f.focus(); f.select();
 }
 
 function showHelp() {
@@ -650,11 +824,16 @@ function showHelp() {
     <tr><td>${k('`')} ${k('~')}</td><td>next / previous stock</td></tr>
     <tr><td>${k('#')} ${k('@')}</td><td>longer / shorter range</td></tr>
     <tr><td>${k('g', 'p')} ${k('g', 'n')}</td><td>previous / next period of the current range (look back in history)</td></tr>
+    <tr><td>${k('←')} ${k('→')}</td><td>move back / forward a tenth of the range (a whole day on Day); with Shift, a whole period</td></tr>
+    <tr><td>swipe sideways</td><td>on a touchpad, drag the chart back and forward in time</td></tr>
     <tr><td>${k('g', 'l')}</td><td>back to live</td></tr>
+    <tr><td>markers: …</td><td>turn the category, details, price or point on or off for every marker on every chart</td></tr>
+    <tr><td>drag the price axis</td><td>up stretches the prices, down squeezes them · double-click the axis: automatic again</td></tr>
+    <tr><td>${k('d')} or 📅</td><td>jump to a date (and a time, on ranges shorter than a day)</td></tr>
     <tr><td>${k('a')}</td><td>add-alarm mode on / off: click a price to set an alarm, click an alarm line to remove it</td></tr>
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
     <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection</td></tr>
-    <tr><td>click</td><td>add a marker on the line (e.g. “bought”); click a marker to edit or delete it</td></tr>
+    <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
     <tr><td>drag</td><td>select a stretch of the line: change, time, high and low</td></tr>
     <tr><td>⚙</td><td>add or remove ranges (2h, 3d, 3mo…) and set how much history is kept</td></tr>
     <tr><td>${k('?')}</td><td>this help</td></tr></table>
@@ -687,16 +866,23 @@ function beep() {
 }
 
 // ---------------------------------------------------------------- header
+$('offnote').addEventListener('click', ev => {
+  if (!ev.target.closest('.x')) return;
+  localStorage.setItem(`stockwatch.offnote.${SYM}`, stateOf(SYM).k);
+  $('offnote').style.display = 'none';
+});
 function render() {
   if (!D) return;
   const st = stateOf(SYM);
   $('state').className = st.k; $('state').textContent = st.text;
   $('sym').textContent = D.symbol; $('sym').title = D.name || '';
   const note = $('offnote');
-  if (st.k === 'live') note.style.display = 'none';
+  const noteKey = `stockwatch.offnote.${SYM}`;
+  if (st.k === 'live' || localStorage.getItem(noteKey) === st.k) note.style.display = 'none';
   else {
+    localStorage.removeItem(noteKey);       // the state changed since it was closed: show it again
     note.style.display = 'block';
-    note.innerHTML = `<b>${st.k === 'closed' ? 'MARKET CLOSED' : st.k === 'wait' ? 'WAITING FOR THE OPEN' : 'NOT TRACKING'}</b>${st.text}` +
+    note.innerHTML = `<button class="x" title="Close (shows again when the state changes)">×</button><b>${st.k === 'closed' ? 'MARKET CLOSED' : st.k === 'wait' ? 'WAITING FOR THE OPEN' : 'NOT TRACKING'}</b>${st.text}` +
       (st.k === 'off' ? `<br>start it with <code>stock start ${SYM}</code>` : '');
   }
   if (!D.points.length) { $('price').textContent = '—'; draw(); return; }
@@ -748,7 +934,7 @@ function render() {
 const nyDay = t => { const p = nyParts(t); return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; };
 function sessionOC(day, pts) {   // official open/close (Yahoo daily) of a session; close only once it's over
   const oc = (D.daily || {})[day];
-  const over = day !== nyDay(Date.now()) || (M && Date.now() > M.end * 1000 && nyDay(M.end * 1000) === day);
+  const over = day !== nyDay(Date.now()) || (!ALLDAY && M && Date.now() > M.end * 1000 && nyDay(M.end * 1000) === day);
   const reg = pts ? pts.filter(p => !extKind(p[0])) : [];
   return {open: oc ? oc[0] : reg.length ? reg[0][1] : null, close: over ? (oc ? oc[1] : reg.length ? reg[reg.length - 1][1] : null) : null};
 }
@@ -867,11 +1053,20 @@ function draw() {
     if (a.price > hi && a.price - hi < (hi - lo) * 0.6 + 3) hi = a.price;
     if (a.price < lo && lo - a.price < (hi - lo) * 0.6 + 3) lo = a.price;
   }
+  {                                // markers in the time shown: in view too when reasonably close (a broker's price
+    const span = hi - lo;          // can sit off the market's, e.g. Revolut's crypto spread); further off, an arrow at the edge
+    for (const m of mineOf(SYM).markers || []) {
+      if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000) continue;
+      if (m.price > hi && m.price - hi < span * 0.6 + 3) hi = m.price;
+      if (m.price < lo && lo - m.price < span * 0.6 + 3) lo = m.price;
+    }
+  }
   if (today && D.prevClose) { lo = Math.min(lo, D.prevClose); hi = Math.max(hi, D.prevClose); }
   // the session shown (intraday views): its official open, and close once it's over
   const oc = multi ? null : sessionOC(nyDay(pts[n - 1][0]), r.day ? pts : null);
   if (oc && r.day) for (const v of [oc.open, oc.close]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const pad = (hi - lo) * 0.08 || 0.5; lo -= pad; hi += pad;
+  if (yZoom !== 1) { const c = (lo + hi) / 2, h = (hi - lo) / 2 * yZoom; lo = c - h; hi = c + h; }   // dragged on the price axis
 
   const L = 10, R = 70, T = 12, B = 26, pw = W - L - R, ph = Hh - T - B;
   const x = v => L + (v - v0) / (v1 - v0) * pw;
@@ -920,7 +1115,8 @@ function draw() {
   // session opens and closes: a dotted vertical line at each, labelled with the official price when there's room
   {
     const runs = []; let s0 = 0;
-    for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) { runs.push([s0, i - 1]); s0 = i; }
+    for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000
+                                    || (ALLDAY && nyDay(pts[i][0]) !== nyDay(pts[i - 1][0]))) { runs.push([s0, i - 1]); s0 = i; }
     const lastLab = {open: -1e9, close: -1e9};
     const vmark = (px, color, kind, label) => {
       if (px < L - 1 || px > L + pw + 1) return;
@@ -945,8 +1141,8 @@ function draw() {
       }
     };
     for (const [a, b] of runs) {
-      const day = nyDay(pts[a][0]), [Y, Mo, Dd] = day.split('-').map(Number), oc = (D.daily || {})[day];
-      const openT = nyMs(Y, Mo, Dd, 9, 30), closeT = nyMs(Y, Mo, Dd, EARLY_CLOSE.has(day) ? 13 : 16, 0);
+      const day = nyDay(pts[a][0]), oc = (D.daily || {})[day];
+      const [openT, closeT] = regWin(pts[a][0]);
       const over = sessionOC(day).close != null;
       // multi-day views place points by index: the first and last regular-hours point stand for open and close
       // (the last 1-minute bar is stamped 15:59, so allow a couple of minutes at the window's edges)
@@ -989,6 +1185,7 @@ function draw() {
   const col = !live ? '#8a90a0' : last >= ref ? '#2fbf71' : '#f0524f';
   const grad = ctx.createLinearGradient(0, T, 0, T + ph);
   grad.addColorStop(0, col + '40'); grad.addColorStop(1, col + '00');
+  ctx.save(); ctx.beginPath(); ctx.rect(L, T - 4, pw + 4, ph + 8); ctx.clip();   // stretched prices stay inside the chart
   const path = () => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(xi(i), y(p[1])) : ctx.moveTo(xi(i), y(p[1]))); };
   path(); ctx.lineTo(xi(n - 1), T + ph); ctx.lineTo(xi(0), T + ph); ctx.closePath();
   ctx.fillStyle = grad; ctx.fill();
@@ -998,9 +1195,11 @@ function draw() {
     ctx.fillStyle = acol(i); ctx.beginPath(); ctx.arc(multi ? xi(near(t)) : x(t), y(v), 5, 0, 7); ctx.fill(); } }));
 
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(xi(n - 1), y(last), 3.5, 0, 7); ctx.fill();
-  ctx.fillRect(L + pw + 2, y(last) - 10, R - 4, 20);
+  ctx.restore();
+  const yl = Math.max(T + 10, Math.min(T + ph - 10, y(last)));   // the price tag stays on the axis
+  ctx.fillStyle = col; ctx.fillRect(L + pw + 2, yl - 10, R - 4, 20);
   ctx.fillStyle = '#0f1115'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.font = 'bold 12px system-ui, sans-serif'; ctx.fillText(fmt(last), L + pw + 7, y(last));
+  ctx.font = 'bold 12px system-ui, sans-serif'; ctx.fillText(fmt(last), L + pw + 7, yl);
 
   if (multi) {
     const chg = last - pts[0][1], pc = chg / pts[0][1] * 100;
@@ -1012,21 +1211,36 @@ function draw() {
   MK = [];
   const ms = mineOf(SYM).markers || [];
   ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
-  for (const m of ms) {
+  for (const m0 of ms) {
+    const m = mk(m0);
     if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000) continue;
-    const mx = tx(m.t), my = Math.max(T + 4, Math.min(T + ph - 4, y(m.price)));
-    const text = `${m.label} · ${fmt(m.price)}`;
-    ctx.font = '12px system-ui, sans-serif';
-    const bw = ctx.measureText(text).width + 14, bh = 20;
-    const up = my - 34 - bh > T;
-    const by = up ? my - 30 - bh : my + 30, bx = Math.max(L + 2, Math.min(L + pw - bw - 2, mx - bw / 2));
-    ctx.strokeStyle = '#4da3ff'; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, up ? by + bh : by); ctx.stroke();
-    ctx.fillStyle = '#12233a'; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 5); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#cfe3ff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, bx + 7, by + bh / 2 + .5);
-    ctx.fillStyle = '#0f1115'; ctx.beginPath(); ctx.arc(mx, my, 5, 0, 7); ctx.fill();
-    ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(mx, my, 5, 0, 7); ctx.stroke();
-    MK.push({m, x: mx, y: my, bx, by, bw, bh});
+    const [lc, bg, fg] = MCAT[m.cat];
+    const my0 = y(m.price), off = my0 < T + 4 ? -1 : my0 > T + ph - 4 ? 1 : 0;   // off the chart: above / below
+    const mx = tx(m.t), my = off < 0 ? T + 9 : off > 0 ? T + ph - 9 : my0;
+    const parts = [mShow.cat && m.label, mShow.details && m.details, mShow.price && fmt(m.price)].filter(Boolean);
+    let bx = mx, by = my, bw = 0, bh = 0;
+    ctx.strokeStyle = lc; ctx.lineWidth = 1.2;
+    if (parts.length) {
+      let text = parts.join(' · ');
+      ctx.font = '12px system-ui, sans-serif';
+      while (ctx.measureText(text).width > pw - 20 && text.length > 4) text = text.slice(0, -2) + '…';
+      bw = ctx.measureText(text).width + 14; bh = 20;
+      const up = my - 34 - bh > T;
+      by = up ? my - 30 - bh : my + 30; bx = Math.max(L + 2, Math.min(L + pw - bw - 2, mx - bw / 2));
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, up ? by + bh : by); ctx.stroke();
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = fg; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, bx + 7, by + bh / 2 + .5);
+    }
+    if (off) {                         // an arrow toward the price, which is beyond the chart's edge
+      ctx.fillStyle = lc; ctx.beginPath();
+      ctx.moveTo(mx, my + off * 7); ctx.lineTo(mx - 6, my - off * 4); ctx.lineTo(mx + 6, my - off * 4); ctx.closePath(); ctx.fill();
+    } else if (mShow.point) {
+      ctx.fillStyle = '#0f1115'; ctx.beginPath(); ctx.arc(mx, my, 5, 0, 7); ctx.fill();
+      ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(mx, my, 5, 0, 7); ctx.stroke();
+    } else if (!parts.length) {        // everything hidden: a faint dot, so it can still be clicked
+      ctx.globalAlpha = .45; ctx.fillStyle = lc; ctx.beginPath(); ctx.arc(mx, my, 2.5, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    }
+    MK.push({m: m0, x: mx, y: my, bx, by, bw, bh});
   }
   ctx.restore();
 
@@ -1087,7 +1301,7 @@ function draw() {
                        (inView && m.t >= pts[0][0] && m.t <= pts[n - 1][0] && Math.abs(tx(m.t) - xi(k)) <= 24));
         const ms = (mineOf(SYM).markers || []).filter(m => m.t > 0);
         const pick = (t, inView, k) => ms.filter(m => nearMk(m, t, inView, k)).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t))[0];
-        const at = m => `“${m.label}” ${day(m.t)}${hhmm(m.t)}`;
+        const at = m => `“${mk(m).label}” ${day(m.t)}${hhmm(m.t)}`;
         const mA = pick(ta, inA, ia), mB = sel.track ? null : pick(tb, inB, ib);
         if (mA && mA.t < tb) lines.push([`◆ start at marker ${at(mA)}`, 'bold 12px system-ui, sans-serif', '#4da3ff',
                                          () => { sel.t0 = mA.t; sel.t1 = tb; }]);

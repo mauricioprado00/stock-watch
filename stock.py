@@ -29,6 +29,11 @@ after hours until 20:00 New York time are stored and tracked too. Yahoo's batch 
 has no extended-hours prices, so outside regular hours each company takes its own request
 and the checks are spaced to stay within the budget (6 companies, 1800/hour: every 14 s).
 
+Crypto (stock add BTC-USD, ETH-USD...) trades around the clock: it is polled day and night
+(with the stocks while the market is open, alone otherwise), so while one is tracked the
+tracker doesn't exit after hours. Its "day" is the New York calendar day: the open is the
+first price after 00:00 New York (07:00 in Greece), the previous close the last one before.
+
 Files: stocks.json (the list and settings), store/SYM/DAY.jsonl (all prices, per New York
 trading day), and the *.js files the page reads (data-, hist-, quote-SYM.js, symbols.js,
 market.js). tracker.log has the tracker's messages.
@@ -258,7 +263,8 @@ def wjs(name, fn, obj):
 
 
 def write_symbols(c):
-    lst = [{k: e.get(k) for k in ("symbol", "tracking", "every", "since")} for e in c["symbols"]]
+    lst = [{**{k: e.get(k) for k in ("symbol", "tracking", "every", "since")},
+            "allDay": all_day(load_meta(e["symbol"]))} for e in c["symbols"]]
     with open(os.path.join(HERE, "symbols.js"), "w") as f:
         f.write("window.SYMBOLS = " + json.dumps(lst) + ";\n")
 
@@ -273,9 +279,17 @@ def ny_day(ms):
     return datetime.fromtimestamp(ms / 1000, NY).strftime("%Y-%m-%d")
 
 
-def regular(day):
-    """(open, close) of a day's regular session, epoch ms."""
+def all_day(meta):
+    """Traded around the clock (crypto): no market hours, a 'session' is the New York calendar day."""
+    return meta.get("type") == "CRYPTOCURRENCY"
+
+
+def regular(day, allday=False):
+    """(open, close) of a day's regular session, epoch ms; the whole day for crypto."""
     y, m, d = map(int, day.split("-"))
+    if allday:
+        o = datetime(y, m, d, tzinfo=NY)
+        return int(o.timestamp() * 1000), int(datetime.fromordinal(o.toordinal() + 1).replace(tzinfo=NY).timestamp() * 1000)
     o = datetime(y, m, d, 9, 30, tzinfo=NY)
     c = datetime(y, m, d, 13 if day in EARLY_CLOSE else 16, 0, tzinfo=NY)
     return int(o.timestamp() * 1000), int(c.timestamp() * 1000)
@@ -431,8 +445,19 @@ def fill(sym, frm_ms, to_ms, log=print, ext=None):
 
 
 def refresh_daily(sym, days, log=print):
-    """Official open and close of each session (Yahoo's daily bars) into meta.json."""
+    """Official open and close of each session (Yahoo's daily bars) into meta.json.
+    Crypto: Yahoo's daily bars are UTC days, so the first and last stored price of each
+    New York day are used instead (the same days the page and the store use)."""
     meta = load_meta(sym)
+    if all_day(meta):
+        daily = {}
+        for d in day_files(sym)[-(days + 6):]:
+            pts = load_day(sym, d)
+            if pts:
+                daily[d] = [pts[0][1], pts[-1][1]]
+        meta["daily"] = daily
+        save_meta(sym, meta)
+        return meta
     try:
         res = chart(sym, f"interval=1d&range={'3mo' if days <= 80 else '1y' if days <= 360 else '2y'}&events=split")
         q = res["indicators"]["quote"][0]
@@ -456,7 +481,7 @@ def meta_from_yahoo(sym):
     m = chart(sym, "interval=1d&range=1d")["meta"]   # a longer range gives the close before the range
     meta = load_meta(sym)
     meta.update({"name": m.get("longName") or m.get("shortName"), "currency": m.get("currency"),
-                 "prevClose": m.get("chartPreviousClose")})
+                 "prevClose": m.get("chartPreviousClose"), "type": m.get("instrumentType")})
     save_meta(sym, meta)
     return meta
 
@@ -625,19 +650,20 @@ def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, e
     if fix:
         pts, vol = fix(pts, vol)
     prices = [p for _, p in pts]
-    o, c = regular(session)
+    o, c = regular(session, all_day(meta))
     reg = [p for t, p in pts if o <= t < c]      # high and low are the regular session's, as quoted
     pc = prev_close(meta, session)
+    # quotePrevClose: none for crypto, whose Yahoo quote counts UTC days
     obj = {"symbol": sym, "name": meta.get("name"), "currency": meta.get("currency"),
-           "prevClose": pc, "quotePrevClose": meta.get("prevClose"), "session": session,
+           "prevClose": pc, "quotePrevClose": None if all_day(meta) else meta.get("prevClose"), "session": session,
            "high": max(reg) if reg else None, "low": min(reg) if reg else None, "regular": [o, c],
            "points": pts, "volume": vol, "state": state, "every": every,
-           "updated": now_ms(), "error": err, "histVersion": hist_version,
+           "updated": now_ms(), "error": err, "histVersion": hist_version, "allDay": all_day(meta),
            # official open/close per session, for the days the page can show
            "daily": {d: v for d, v in (meta.get("daily") or {}).items() if d >= ny_day(now_ms() - (days + 5) * 86400000)}}
     wjs(f"data-{sym}.js", "onFeed", obj)
     e = entry(load_cfg(), sym) or {}
-    wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": e.get("markers") or []})
+    wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": [norm_marker(m) for m in e.get("markers") or []]})
     last = prices[-1] if prices else None
     wjs(f"quote-{sym}.js", "onQuote", {
         "symbol": sym, "price": last, "prevClose": pc, "state": state,
@@ -746,6 +772,7 @@ class Track:
         self.hist_version = write_hist(sym, self.session, days)
         self.days = days
         self.meta = refresh_daily(sym, days, log)
+        self.allday, self.state = all_day(self.meta), None
         self.err, self.next_due = None, 0
         self.falls, self.fast_at = {}, 0
         self.vol, self.vol_due = load_vol(sym, self.session), time.time() + VOL_EVERY
@@ -753,7 +780,8 @@ class Track:
 
     def configure(self, e):
         # "falling fast" emails only for what you hold: a marker labelled "bought", or a buy alarm gone off
-        self.watch = any("bought" in m.get("label", "").lower() for m in e.get("markers", [])) or bool(getattr(self, "falls", {}))
+        self.watch = any(m.get("cat") == "bought" or "bought" in m.get("label", "").lower()
+                         for m in e.get("markers", [])) or bool(getattr(self, "falls", {}))
         self.every = max(MIN_EVERY, int(e.get("every") or DEFAULTS["every"]))
         hits = load_hits(self.sym, self.session)
         cur = self.pts[-1][1] if self.pts else None
@@ -768,12 +796,14 @@ class Track:
         day = ny_day(t)
         if day < self.session:           # at the open Yahoo's batch answer still carries yesterday's close
             return
-        if day != self.session:          # a new trading day
+        if day != self.session:          # a new trading day (crypto: midnight in New York)
             self.session, self.pts, self.vol = day, [], []
             self.hist_version = write_hist(self.sym, day, days)
+            if self.allday:              # yesterday's last price becomes the previous close
+                self.meta = refresh_daily(self.sym, days, log)
             for a in self.alarms:
                 a["hits"] = []
-        if prev_close and prev_close != self.meta.get("prevClose"):
+        if prev_close and not self.allday and prev_close != self.meta.get("prevClose"):
             self.meta["prevClose"] = prev_close
             save_meta(self.sym, self.meta)
         if self.pts and t <= self.pts[-1][0]:
@@ -844,7 +874,13 @@ class Track:
         self.add_vol(vol_bars(res))
         self.vol_due = now + VOL_EVERY
 
+    def show(self, state):
+        """Write the page's files when the state changes (a closed company doesn't need rewriting every loop)."""
+        if state != self.state:
+            self.write(state)
+
     def write(self, state):
+        self.state = state
         write_data(self.sym, days=self.days, pts=self.pts, vol=self.vol, session=self.session, meta=self.meta, alarms=self.alarms,
                    state=state, every=getattr(self, "shown_every", self.every), hist_version=self.hist_version, err=self.err)
 
@@ -963,6 +999,7 @@ def run():
     signal.signal(signal.SIGINT, on_term)
 
     period, period_at, days_seen, was_outside = None, 0, None, False
+    stocks_done = False          # after hours over: the stocks are done for the day (crypto goes on)
     log("tracker started")
     start_api(load_cfg()["defaults"]["port"])
     while True:
@@ -996,65 +1033,85 @@ def run():
                 shutdown("stopped")
                 return
 
+        stocks = [tr for tr in tracks.values() if not tr.allday]
+        coins = [tr for tr in tracks.values() if tr.allday]     # crypto: polled around the clock
         now = time.time()
-        if not period or now - period_at > 1800:
-            try:
-                period, period_at = market_period(next(iter(tracks))), now
-                wjs("market.js", "onMarket", {"start": period[0], "end": period[1],
-                                              "pre": period[0] - PRE, "post": period[1] + POST,
-                                              "extended": c["defaults"]["extended"]})
-                if now > period[0]:                    # today's open is known once trading started
-                    for tr in tracks.values():
-                        tr.meta = refresh_daily(tr.sym, tr.days, log)
-            except Exception as ex:
-                log(f"could not read market hours ({ex})")
-                period, period_at = period or (0, 1e12), now
-        start, end = period
         ext = c["defaults"]["extended"]
-        first, last = (start - PRE, end + POST) if ext else (start, end)
-        if now > last + 300:
-            log(f"{'after hours over' if ext else 'market closed'}, tracker exiting (history is filled up to now)")
-            for tr in tracks.values():                 # keep the official close, and the last minutes' volume
-                tr.meta = refresh_daily(tr.sym, tr.days, log)
+        stock_on, outside = False, False
+        # what the crypto polls use of the budget is not there for the stocks' extended-hours requests
+        sbudget = max(c["defaults"]["budget"] - est_per_hour([t.every for t in coins]), c["defaults"]["budget"] // 4)
+        if stocks:
+            if not period or now - period_at > 1800:
                 try:
-                    tr.refresh_vol(ext)
+                    period, period_at = market_period(stocks[0].sym), now
+                    wjs("market.js", "onMarket", {"start": period[0], "end": period[1],
+                                                  "pre": period[0] - PRE, "post": period[1] + POST,
+                                                  "extended": c["defaults"]["extended"]})
+                    if now > period[0] and not stocks_done:   # today's open is known once trading started
+                        for tr in stocks:
+                            tr.meta = refresh_daily(tr.sym, tr.days, log)
                 except Exception as ex:
-                    log(f"{tr.sym}: volume read failed: {ex}")
-            shutdown("closed")
-            return
-        if now < first - 60:
-            for tr in tracks.values():
-                tr.write("waiting")
-            time.sleep(min(30, first - 60 - now))
-            period = None if first - now < 120 else period
-            continue
+                    log(f"could not read market hours ({ex})")
+                    period, period_at = period or (0, 1e12), now
+            start, end = period
+            first, last = (start - PRE, end + POST) if ext else (start, end)
+            if now > last + 300:
+                if not stocks_done:
+                    log(f"{'after hours over' if ext else 'market closed'}"
+                        + (", tracker exiting (history is filled up to now)" if not coins else
+                           f": stocks wait for the next session, {' '.join(t.sym for t in coins)} tracked on"))
+                    for tr in stocks:                  # keep the official close, and the last minutes' volume
+                        tr.meta = refresh_daily(tr.sym, tr.days, log)
+                        try:
+                            tr.refresh_vol(ext)
+                        except Exception as ex:
+                            log(f"{tr.sym}: volume read failed: {ex}")
+                    stocks_done = True
+                if not coins:
+                    shutdown("closed")
+                    return
+                for tr in stocks:
+                    tr.show("closed")
+            elif now < first - 60:
+                for tr in stocks:
+                    tr.show("waiting")
+                if not coins:
+                    time.sleep(min(30, first - 60 - now))
+                    period = None if first - now < 120 else period
+                    continue
+                if first - now < 120:
+                    period = None
+            else:
+                stock_on, stocks_done = True, False
+                outside = not start <= now < end
 
-        due = [tr for tr in tracks.values() if now >= tr.next_due]
-        outside = not start <= now < end
-        if outside != was_outside:
-            if outside:
-                n = len(tracks)
-                log(f"{'pre-market' if now < start else 'after hours'}: one request per company, "
-                    f"checks every {ext_every(n, min(t.every for t in tracks.values()), c['defaults']['budget'])}s or more")
-            was_outside = outside
-        if outside:          # extended hours: a request per company, spaced to fit the budget
-            n, budget = len(tracks), c["defaults"]["budget"]
-            for tr in due:
-                every = ext_every(n, tr.every, budget)
-                try:
-                    tp, vols = latest(tr.sym)
-                    tr.add_vol(vols)
-                    if tp:
-                        tr.tick(tp[0], tp[1], None, c["defaults"]["days"])
-                    tr.err = None
-                    tr.next_due = (int(now) // every + 1) * every
-                except Exception as ex:
-                    tr.err = str(ex)
-                    log(f"{tr.sym}: poll failed: {ex}")
-                    tr.next_due = now + 30
-                tr.shown_every = every
-                tr.write("tracking")
-            due = []
+        due = [tr for tr in coins if now >= tr.next_due]
+        if stock_on:
+            sdue = [tr for tr in stocks if now >= tr.next_due]
+            if outside != was_outside:
+                if outside:
+                    log(f"{'pre-market' if now < start else 'after hours'}: one request per company, "
+                        f"checks every {ext_every(len(stocks), min(t.every for t in stocks), sbudget)}s or more")
+                was_outside = outside
+            if outside:      # extended hours: a request per company, spaced to fit the budget
+                n, budget = len(stocks), sbudget
+                for tr in sdue:
+                    every = ext_every(n, tr.every, budget)
+                    try:
+                        tp, vols = latest(tr.sym)
+                        tr.add_vol(vols)
+                        if tp:
+                            tr.tick(tp[0], tp[1], None, c["defaults"]["days"])
+                        tr.err = None
+                        tr.next_due = (int(now) // every + 1) * every
+                    except Exception as ex:
+                        tr.err = str(ex)
+                        log(f"{tr.sym}: poll failed: {ex}")
+                        tr.next_due = now + 30
+                    tr.shown_every = every
+                    tr.write("tracking")
+            else:
+                due += sdue
         for i in range(0, len(due), SPARK_MAX):
             group = due[i:i + SPARK_MAX]
             try:
@@ -1078,15 +1135,16 @@ def run():
                 tr.write("tracking")
                 if tr.next_due <= now:
                     tr.next_due = (int(now) // tr.every + 1) * tr.every   # aligned, so polls coincide
-        if not outside:      # the batch request carries no volume: read it per company, now and then
-            for tr in tracks.values():
-                if time.time() >= tr.vol_due:
-                    try:
-                        tr.refresh_vol(ext)
-                    except Exception as ex:
-                        tr.vol_due = time.time() + 60
-                        log(f"{tr.sym}: volume read failed: {ex}")
-        nxt = min(tr.next_due for tr in tracks.values())
+        # the batch request carries no volume: read it per company, now and then
+        for tr in coins + (stocks if stock_on and not outside else []):
+            if time.time() >= tr.vol_due:
+                try:
+                    tr.refresh_vol(ext)
+                except Exception as ex:
+                    tr.vol_due = time.time() + 60
+                    log(f"{tr.sym}: volume read failed: {ex}")
+        active = coins + (stocks if stock_on else [])
+        nxt = min(tr.next_due for tr in active) if active else time.time() + 1
         time.sleep(max(0.2, min(1.0, nxt - time.time())))
 
 
@@ -1253,8 +1311,35 @@ def edit_alarms(sym, add=(), remove=(), clear=False):
     return e["alarms"]
 
 
+MARKER_CATS = ("bought", "sold", "track", "other")
+
+
+def norm_marker(m):
+    """A marker is {t, price, cat, label, details}. cat is bought / sold / track / other; label is the
+    text shown for the category (your own words when cat is other); details is free text (shares, money).
+    What the chart shows of them is the page's setting, the same for every marker.
+    Older markers had only a label: their category is read from it."""
+    clean = lambda v, n: re.sub(r"[\x00-\x1f]", " ", str(v or "").strip())[:n]
+    label, cat = clean(m.get("label"), 80), m.get("cat")
+    details = clean(m.get("details"), 200)
+    if cat not in MARKER_CATS:
+        mm = re.match(r"(?i)(bought|sold)\b\s*(.*)", label)
+        if mm:
+            cat, rest = mm.group(1).lower(), mm.group(2).strip()
+            q = re.fullmatch(r"([0-9.]+)\s*(?:shares)?\s*(·\s*\$[0-9,.]+)?", rest)
+            if q:   # "bought 25 · $2,218.33" from the statement import
+                rest = f"{q.group(1)} shares" + (f" {q.group(2)}" if q.group(2) else "")
+            details = details or rest
+        else:
+            cat = "other"
+    if cat != "other":
+        label = cat
+    return {"t": int(m["t"]), "price": round(float(m["price"]), 4), "cat": cat, "label": label or "marker",
+            "details": details}
+
+
 def edit_markers(sym, add=None, remove_t=None):
-    """Markers are notes pinned to the chart ({t, price, label}), e.g. where you bought."""
+    """Markers are notes pinned to the chart, e.g. where you bought (see norm_marker)."""
     with CFG_LOCK:
         c = load_cfg()
         e = entry(c, sym)
@@ -1264,11 +1349,17 @@ def edit_markers(sym, add=None, remove_t=None):
         if remove_t is not None:
             ms[:] = [m for m in ms if m["t"] != int(remove_t)]
         if add:
-            t, price = int(add["t"]), round(float(add["price"]), 4)
-            if not 0 < price < 1e7 or not 0 < t < 4e12:
+            try:
+                m = norm_marker(add)
+            except (KeyError, TypeError, ValueError):
                 raise ValueError("bad marker")
-            label = re.sub(r"[\x00-\x1f]", " ", str(add.get("label") or "").strip())[:80] or "marker"
-            ms[:] = [m for m in ms if m["t"] != t] + [{"t": t, "price": price, "label": label}]
+            if not 0 < m["price"] < 1e7 or not 0 < m["t"] < 4e12:
+                raise ValueError("bad marker")
+            if add.get("cat") not in MARKER_CATS:
+                raise ValueError("pick a category: bought, sold, track or other")
+            old_t = add.get("old_t")       # the marker was moved: drop it from where it was
+            ms[:] = [x for x in ms if x["t"] not in (m["t"], int(old_t) if old_t is not None else None)] + [m]
+        ms[:] = [norm_marker(x) for x in ms]
         ms.sort(key=lambda m: m["t"])
         save_cfg(c)
     return ms
@@ -1281,7 +1372,8 @@ def cmd_markers(a):
     except ValueError as ex:
         sys.exit(str(ex))
     for m in ms:
-        print(f"  {datetime.fromtimestamp(m['t'] / 1000).strftime('%Y-%m-%d %H:%M:%S')}  {m['price']:>10,.2f}  {m['label']}"
+        print(f"  {datetime.fromtimestamp(m['t'] / 1000).strftime('%Y-%m-%d %H:%M:%S')}  {m['price']:>10,.2f}  {m['label']:<8}"
+              f"  {m['details']}"
               f"   (--rm {m['t']})")
     if not ms:
         print(f"  {sym}: no markers (click the chart to add one)")
@@ -1345,7 +1437,7 @@ def cmd_status(a):
         if tracked and c["defaults"]["extended"]:
             print(f"        outside regular hours: one request per company, every "
                   f"{ext_every(len(tracked), min(e['every'] for e in tracked), c['defaults']['budget'])}s or more")
-    print(f"\n{'':2}{'SYMBOL':7}{'STATE':30}{'EVERY':>6}{'PRICE':>11}{'TODAY':>9}  {'UPDATED':12}ALARMS")
+    print(f"\n{'':2}{'SYMBOL':9}{'STATE':30}{'EVERY':>6}{'PRICE':>11}{'TODAY':>9}  {'UPDATED':12}ALARMS")
     for e in c["symbols"]:
         q = read_js(f"quote-{e['symbol']}.js") or {}
         live = pid and e.get("tracking") and q.get("state") == "tracking" and \
@@ -1359,7 +1451,7 @@ def cmd_status(a):
             state, dot = f"stopped {ago(e.get('since') or 0)}", "○"
         p, pc = q.get("price"), q.get("prevClose")
         chg = f"{(p - pc) / pc * 100:+.2f}%" if p and pc else ""
-        print(f"{dot} {e['symbol']:7}{state:30}{str(e['every']) + 's':>6}"
+        print(f"{dot} {e['symbol']:9}{state:30}{str(e['every']) + 's':>6}"
               f"{(f'{p:,.2f}' if p else '—'):>11}{chg:>9}  {(ago(q['updated']) if q.get('updated') else '—'):12}"
               f"{len(e.get('alarms', [])) or ''}")
     if not c["symbols"]:
