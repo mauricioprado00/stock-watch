@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"COST","price":1095.0001,"prevClose":1090.29,"state":"stopped","every":5,"updated":1796339457632,"alarmHit":false});
+window.onQuote({"symbol":"COST","price":1104.0,"prevClose":1095.26,"state":"stopped","every":5,"updated":1796466404925,"alarmHit":false});

@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"AAPL","price":346.39,"prevClose":350.95,"state":"stopped","every":5,"updated":1796339457915,"alarmHit":false});
+window.onQuote({"symbol":"AAPL","price":345.61,"prevClose":346.85,"state":"stopped","every":5,"updated":1796466405168,"alarmHit":false});

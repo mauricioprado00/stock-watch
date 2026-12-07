@@ -1,1 +1,1 @@
-window.onMarket({"start":1796308200,"end":1796331600,"pre":1796288400.0,"post":1796346000,"extended":true});
+window.onMarket({"start":1796394600,"end":1796418000,"pre":1796374800.0,"post":1796432400,"extended":true});
