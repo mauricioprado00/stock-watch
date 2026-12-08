@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"AMD","price":447.5,"prevClose":490.43,"state":"stopped","every":5,"updated":1796466405400,"alarmHit":false});
+window.onQuote({"symbol":"AMD","price":430.76,"prevClose":451.14,"state":"stopped","every":5,"updated":1796683327822,"alarmHit":false});

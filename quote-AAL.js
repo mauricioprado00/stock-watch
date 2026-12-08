@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"AAL","price":12.2484,"prevClose":12.55,"state":"stopped","every":5,"updated":1796466406083,"alarmHit":false});
+window.onQuote({"symbol":"AAL","price":11.7497,"prevClose":12.26,"state":"stopped","every":5,"updated":1796683328708,"alarmHit":false});

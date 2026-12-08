@@ -26,121 +26,121 @@
    "symbol": "COST",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "ANT",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "NVDA",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "AAPL",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "MSFT",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "AMZN",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "AMD",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "SNDK",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "INTC",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "IREN",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "NIO",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "AAL",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "SPCX",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "RIG",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "GRAB",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "CRWD",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "S",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "TTD",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "IONQ",
    "tracking": false,
    "every": 5,
-   "since": 1796419847407
+   "since": 1796683326872
   },
   {
    "symbol": "BTC-USD",
-   "tracking": true,
+   "tracking": false,
    "every": 5,
-   "since": 1796634198264
+   "since": 1796683326872
   }
  ]
 }

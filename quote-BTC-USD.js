@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"BTC-USD","price":46576.27,"prevClose":47488.0586,"state":"tracking","every":5,"updated":1796651610404,"alarmHit":false});
+window.onQuote({"symbol":"BTC-USD","price":47871.75,"prevClose":47488.0586,"state":"stopped","every":5,"updated":1796683329544,"alarmHit":false});

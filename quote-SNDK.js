@@ -1,1 +1,1 @@
-window.onQuote({"symbol":"SNDK","price":101.8,"prevClose":101.12,"state":"stopped","every":5,"updated":1796466405774,"alarmHit":true});
+window.onQuote({"symbol":"SNDK","price":90.85,"prevClose":102.46,"state":"stopped","every":5,"updated":1796683328265,"alarmHit":false});
