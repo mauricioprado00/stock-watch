@@ -264,6 +264,7 @@ def wjs(name, fn, obj):
 
 def write_symbols(c):
     lst = [{**{k: e.get(k) for k in ("symbol", "tracking", "every", "since")},
+            **{k: load_meta(e["symbol"]).get(k) for k in ("name",)},     # for the page's search (/)
             "allDay": all_day(load_meta(e["symbol"]))} for e in c["symbols"]]
     with open(os.path.join(HERE, "symbols.js"), "w") as f:
         f.write("window.SYMBOLS = " + json.dumps(lst) + ";\n")

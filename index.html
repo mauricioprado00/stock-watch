@@ -109,6 +109,19 @@
   #modal .cats button { font:inherit; font-size:13px; padding:5px 12px; border-radius:14px; cursor:pointer;
                         background:#0f1115; color:var(--muted); border:1px solid #333a47; }
   #modal .cats button.on { color:#0b1220; font-weight:600; background:var(--c); border-color:var(--c); }
+  #find { position:fixed; top:70px; left:50%; transform:translateX(-50%); width:min(460px, calc(100vw - 32px)); z-index:11;
+          background:var(--panel); border:1px solid #333a47; border-radius:12px; box-shadow:0 12px 40px #000a; display:none; overflow:hidden; }
+  #find input { width:100%; font:inherit; font-size:17px; padding:12px 14px; background:var(--bg); color:var(--fg);
+                border:0; border-bottom:1px solid var(--grid); outline:none; }
+  #find ul { list-style:none; margin:0; padding:4px; max-height:min(60vh, 420px); overflow-y:auto; }
+  #find li { display:grid; grid-template-columns:70px minmax(0,1fr) auto auto; gap:10px; align-items:baseline;
+             padding:8px 10px; border-radius:8px; cursor:pointer; }
+  #find li.on { background:#232a36; }
+  #find li b { color:var(--fg); }
+  #find li .n { color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #find li .p { font-variant-numeric:tabular-nums; }
+  #find li mark { background:none; color:var(--line); }
+  #find .none { padding:12px 14px; color:var(--muted); font-size:14px; }
   #toast { position:fixed; bottom:34px; left:50%; transform:translateX(-50%); background:#232833; border:1px solid #333a47;
            color:var(--fg); padding:8px 14px; border-radius:8px; display:none; gap:12px; align-items:center; z-index:9; }
   #toast button { background:none; border:0; color:var(--line); cursor:pointer; font:inherit; font-weight:600; }
@@ -134,7 +147,8 @@
 <div id="wrap"><canvas id="c"></canvas><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
-<footer><span id="upd"></span> · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · <span id="stale"></span></footer>
+<div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
+<footer><span id="upd"></span> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · <span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -546,9 +560,53 @@ cv.addEventListener('wheel', e => {
   }
   pan(px / ((SC && SC.pw) || cv.clientWidth || 800) * r.minutes * 60000);
 }, {passive: false});
+// ---------------------------------------------------------------- find a stock: / then a symbol or a company name, Enter opens it
+let findOpen = false, findHits = [], findIdx = 0;
+function findRank(e, q) {          // lower is better; null = no match
+  const s = e.symbol.toLowerCase(), n = (e.name || '').toLowerCase();
+  if (!q) return 5;
+  if (s === q) return 0;
+  if (s.startsWith(q)) return 1;
+  if (n.startsWith(q)) return 2;
+  if (n.split(/[^a-z0-9]+/).some(w => w.startsWith(q))) return 3;
+  if (s.includes(q) || n.includes(q)) return 4;
+  return null;
+}
+const hl = (t, q) => { const i = q ? t.toLowerCase().indexOf(q) : -1;
+  return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length)); };
+function findRender() {
+  const q = $('findQ').value.trim().toLowerCase();
+  findHits = (window.SYMBOLS || []).map((e, i) => ({e, i, r: findRank(e, q)})).filter(x => x.r != null)
+    .sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.e);
+  findIdx = Math.min(findIdx, Math.max(0, findHits.length - 1));
+  $('findL').innerHTML = findHits.length ? findHits.map((e, i) => {
+    const qq = Q[e.symbol], ch = qq && qq.price != null && qq.prevClose ? (qq.price - qq.prevClose) / qq.prevClose * 100 : null;
+    return `<li data-s="${esc(e.symbol)}" class="${i === findIdx ? 'on' : ''}"><b>${hl(e.symbol, q)}</b><span class="n">${hl(e.name || '', q)}</span>
+      <span class="p">${qq && qq.price != null ? fmt(qq.price) : ''}</span>
+      <span class="p ${ch == null ? '' : ch >= 0 ? 'up' : 'down'}">${ch == null ? '' : (ch >= 0 ? '+' : '') + fmt(ch) + '%'}</span></li>`;
+  }).join('') : `<li class="none">Nothing on your list matches “${esc(q)}”. To add it: <code>stock add ${esc(q.toUpperCase())}</code></li>`;
+  const on = $('findL').querySelector('li.on'); if (on) on.scrollIntoView({block: 'nearest'});
+}
+function findShow(on) {
+  findOpen = on; $('find').style.display = on ? 'block' : 'none';
+  if (on) { $('findQ').value = ''; findIdx = 0; findRender(); $('findQ').focus(); } else $('findQ').blur();
+}
+const findGo = s => { findShow(false); if (s && s !== SYM) location.href = `index.html?s=${s}&r=${curRange()}`; };
+$('findQ').addEventListener('input', () => { findIdx = 0; findRender(); });
+$('findQ').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); findShow(false); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (findHits.length) { findIdx = (findIdx + (e.key === 'ArrowDown' ? 1 : -1) + findHits.length) % findHits.length; findRender(); }
+  } else if (e.key === 'Enter') { e.preventDefault(); if (findHits[findIdx]) findGo(findHits[findIdx].symbol); }
+  e.stopPropagation();
+});
+$('findL').addEventListener('click', e => { const li = e.target.closest('li[data-s]'); if (li) findGo(li.dataset.s); });
+document.addEventListener('mousedown', e => { if (findOpen && !$('find').contains(e.target)) findShow(false); });
 let gAt = 0;   // g was pressed: the next key picks the move (gn, gp, gl)
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.altKey || e.metaKey || modalOpen) return;
+  if (e.ctrlKey || e.altKey || e.metaKey || modalOpen || findOpen) return;
+  if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); findShow(true); return; }
   if (gAt && Date.now() - gAt < 1500) {
     gAt = 0;
     if (e.key === 'p') return step(-1);
@@ -836,6 +894,7 @@ function showHelp() {
     <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
     <tr><td>drag</td><td>select a stretch of the line: change, time, high and low</td></tr>
     <tr><td>⚙</td><td>add or remove ranges (2h, 3d, 3mo…) and set how much history is kept</td></tr>
+    <tr><td>${k('/')}</td><td>find a stock: type a symbol or a company name (sndk, sandisk), ↑ ↓ to pick, Enter to open</td></tr>
     <tr><td>${k('?')}</td><td>this help</td></tr></table>
     <div class="err"></div>
     <div class="btns"><button data-cancel style="display:none"></button><button class="primary" data-ok>Close</button></div>`, () => {});
