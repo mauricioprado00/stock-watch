@@ -663,13 +663,20 @@ def write_data(sym, *, pts, session, meta, alarms, state, every, hist_version, e
            # official open/close per session, for the days the page can show
            "daily": {d: v for d, v in (meta.get("daily") or {}).items() if d >= ny_day(now_ms() - (days + 5) * 86400000)}}
     wjs(f"data-{sym}.js", "onFeed", obj)
-    e = entry(load_cfg(), sym) or {}
-    wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": [norm_marker(m) for m in e.get("markers") or []]})
+    write_mine(sym, entry(load_cfg(), sym) or {}, {akey(a): a.get("hits", []) for a in alarms})
     last = prices[-1] if prices else None
     wjs(f"quote-{sym}.js", "onQuote", {
         "symbol": sym, "price": last, "prevClose": pc, "state": state,
         "every": every, "updated": obj["updated"],
         "alarmHit": last is not None and any(hit(a, last) for a in alarms)})
+
+
+def write_mine(sym, e, hits=None):
+    """mine-SYM.js, the page's alarms and markers, from the saved list (not a tracker's copy, which
+    lags behind an edit until its next poll); hits by alarm key, read from the store when not given."""
+    hits = load_hits(sym, session_of(sym)) if hits is None else hits
+    alarms = [{**a, "price": float(a["price"]), "hits": hits.get(akey(a), [])} for a in e.get("alarms") or []]
+    wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": [norm_marker(m) for m in e.get("markers") or []]})
 
 
 def write_static(sym, c, state):
@@ -1307,6 +1314,7 @@ def edit_alarms(sym, add=(), remove=(), clear=False):
             e["alarms"] = [x for x in e["alarms"] if akey(x) != akey(a)] + [a]
         e["alarms"].sort(key=lambda x: -x["price"])
         save_cfg(c)
+        write_mine(sym, e)       # the page reads it every 2 s: an edit must not wait for the next poll
     if not e.get("tracking"):
         write_static(sym, c, "stopped")
     return e["alarms"]
@@ -1363,6 +1371,7 @@ def edit_markers(sym, add=None, remove_t=None):
         ms[:] = [norm_marker(x) for x in ms]
         ms.sort(key=lambda m: m["t"])
         save_cfg(c)
+        write_mine(sym, e)
     return ms
 
 
