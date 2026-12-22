@@ -4,14 +4,16 @@
   stock status                          which companies are tracked right now, last price, last update
   stock add SYM [SYM...] [--no-start]   add companies (loads ~4 weeks of history) and start tracking them
   stock remove SYM [SYM...]             stop and drop from the list (stored data is kept in store/)
-  stock start [SYM...] [--every SEC]    start tracking all companies, or only the named ones
+  stock start [SYM...] [--every SEC] [--vol-every SEC]
+                                        start tracking all companies, or only the named ones; --vol-every
+                                        is how often their volume is read (default 300, at least 30)
   stock stop [SYM...]                   stop tracking all companies, or only the named ones
   stock alarm SYM [ALARM...]            add alarms, e.g. '>=1095:sell' '<=1080:COST dropped below 1080'
               [--rm PRICE] [--clear]    remove the alarm(s) at PRICE, or all of the company's alarms
   stock open [SYM]                      open the page in the browser
   stock markers SYM [--rm T]           list the notes pinned on the chart (add them by clicking it)
   stock ranges [add|rm RANGE...]       the page's range buttons (and ?r= values): 2h, 90m, 3d, 2W, 3mo, Day
-  stock config [--every SEC] [--days N] [--budget REQ_PER_HOUR] [--extended on|off]
+  stock config [--every SEC] [--days N] [--page-days N] [--budget REQ_PER_HOUR] [--extended on|off]
                                         show or change the defaults
 
 How it works: one tracker process polls every tracked company in a single Yahoo request
@@ -61,14 +63,15 @@ FALL_STEP = 2.0                     # after a buy alarm, one email per further %
 NY = ZoneInfo("America/New_York")
 YAHOO = "https://query1.finance.yahoo.com"
 SPARK_MAX = 20                      # companies per spark request
-DEFAULTS = {"every": 5, "days": 28, "budget": 1800, "port": 8765, "extended": True,
+DEFAULTS = {"every": 5, "days": 28, "page_days": 0, "budget": 1800, "port": 8765, "extended": True,
             "ranges": ["5m", "15m", "20m", "30m", "45m", "1h", "Day", "1W", "4W"]}
 PRE, POST = 5.5 * 3600, 4 * 3600    # pre-market 04:00-09:30, after hours until 4 h past the close
 EARLY_CLOSE = {"2026-11-27", "2026-12-24", "2027-11-26"}   # 13:00 New York (same list as the page)
 CFG_LOCK = threading.Lock()
 MIN_EVERY = 2
 REFILL_DAYS = 7                     # on start, holes of this many days back are filled from Yahoo
-VOL_EVERY = 300                     # seconds between reads of the session's volume (one request per company)
+VOL_EVERY = 300                     # seconds between reads of the session's volume (one request per company);
+MIN_VOL_EVERY = 30                  # a company's own "vol_every" in stocks.json (stock start --vol-every) overrides it
 # finest bars Yahoo serves by age: (interval, reaches back N days, at most N days per request)
 GRAINS = [("1m", 29, 7), ("5m", 59, 59), ("60m", 729, 729), ("1d", 36500, 3650)]
 
@@ -141,7 +144,7 @@ def vol_bars(res):
             if v and h and l and c]
 
 
-def est_per_hour(everies):
+def est_per_hour(everies, vol_everies):
     """Requests per hour when companies with these intervals are polled together
     (checks are aligned to multiples of the interval, so they coincide)."""
     if not everies:
@@ -150,7 +153,11 @@ def est_per_hour(everies):
     for t in range(3600):
         due = sum(1 for e in everies if t % e == 0)
         n += -(-due // SPARK_MAX)
-    return n + len(everies) * 3600 // VOL_EVERY     # plus each company's volume reads
+    return n + sum(-(-3600 // v) for v in vol_everies)     # plus each company's volume reads
+
+
+def est_entries(entries):
+    return est_per_hour([e["every"] for e in entries], [e.get("vol_every") or VOL_EVERY for e in entries])
 
 
 # ---------------------------------------------------------------- config
@@ -558,7 +565,7 @@ def extend_all(c, log=print, tracks=None):
         sym = e["symbol"]
         catch_up(sym, c["defaults"]["days"], log)
         if tracks and sym in tracks:
-            tracks[sym].hist_version = write_hist(sym, tracks[sym].session, c["defaults"]["days"])
+            tracks[sym].hist_version = write_hist(sym, tracks[sym].session, c["defaults"]["page_days"])
         else:
             write_static(sym, c, "stopped")
 
@@ -570,9 +577,10 @@ def session_of(sym):
     return days[-1] if days else ny_day(now_ms())
 
 
-def write_hist(sym, session, days):
-    """Days before the session, at most 1 point per minute (keeps the file small)."""
-    since = ny_day(now_ms() - days * 86400000)
+def write_hist(sym, session, days=0):
+    """Days before the session, at most 1 point per minute: every stored day, or only the
+    last `days` of them (stock config --page-days)."""
+    since = ny_day(now_ms() - days * 86400000) if days else ""
     out = []
     for d in day_files(sym):
         if since <= d < session:
@@ -683,7 +691,7 @@ def write_static(sym, c, state):
     """Outputs for a company the tracker isn't polling (stopped, just added)."""
     e = entry(c, sym)
     session = session_of(sym)
-    hv = write_hist(sym, session, c["defaults"]["days"])
+    hv = write_hist(sym, session, c["defaults"]["page_days"])
     hits = load_hits(sym, session)
     alarms = [{**a, "armed": False, "hits": hits.get(akey(a), [])} for a in e.get("alarms", [])]
     write_data(sym, days=c["defaults"]["days"], pts=load_day(sym, session), session=session, meta=load_meta(sym), alarms=alarms,
@@ -777,7 +785,8 @@ class Track:
         catch_up(sym, days, log)
         self.session = session_of(sym)
         self.pts = load_day(sym, self.session)
-        self.hist_version = write_hist(sym, self.session, days)
+        self.page_days = c["defaults"]["page_days"]
+        self.hist_version = write_hist(sym, self.session, self.page_days)
         self.days = days
         self.meta = refresh_daily(sym, days, log)
         self.allday, self.state = all_day(self.meta), None
@@ -791,6 +800,8 @@ class Track:
         self.watch = any(m.get("cat") == "bought" or "bought" in m.get("label", "").lower()
                          for m in e.get("markers", [])) or bool(getattr(self, "falls", {}))
         self.every = max(MIN_EVERY, int(e.get("every") or DEFAULTS["every"]))
+        self.vol_every = max(MIN_VOL_EVERY, int(e.get("vol_every") or VOL_EVERY))
+        self.vol_due = min(self.vol_due, time.time() + self.vol_every)
         hits = load_hits(self.sym, self.session)
         cur = self.pts[-1][1] if self.pts else None
         old = {akey(a): a for a in getattr(self, "alarms", [])}
@@ -806,7 +817,7 @@ class Track:
             return
         if day != self.session:          # a new trading day (crypto: midnight in New York)
             self.session, self.pts, self.vol = day, [], []
-            self.hist_version = write_hist(self.sym, day, days)
+            self.hist_version = write_hist(self.sym, day, self.page_days)
             if self.allday:              # yesterday's last price becomes the previous close
                 self.meta = refresh_daily(self.sym, days, log)
             for a in self.alarms:
@@ -880,7 +891,7 @@ class Track:
         res = chart(self.sym, f"interval=1m&period1={max(frm, now - 86400)}&period2={now + 60}"
                               + ("&includePrePost=true" if ext else ""))
         self.add_vol(vol_bars(res))
-        self.vol_due = now + VOL_EVERY
+        self.vol_due = now + self.vol_every
 
     def show(self, state):
         """Write the page's files when the state changes (a closed company doesn't need rewriting every loop)."""
@@ -1023,9 +1034,10 @@ def run():
             if days_seen is not None and c["defaults"]["days"] > days_seen:
                 log(f"history length now {c['defaults']['days']} days: loading older prices")
                 extend_all(c, log, tracks)
-            elif days_seen is not None and c["defaults"]["days"] != days_seen:
-                for tr in tracks.values():
-                    tr.hist_version = write_hist(tr.sym, tr.session, c["defaults"]["days"])
+            for tr in tracks.values():
+                if tr.page_days != c["defaults"]["page_days"]:
+                    tr.page_days = c["defaults"]["page_days"]
+                    tr.hist_version = write_hist(tr.sym, tr.session, tr.page_days)
             days_seen = c["defaults"]["days"]
             for tr in tracks.values():
                 tr.days = days_seen
@@ -1047,7 +1059,7 @@ def run():
         ext = c["defaults"]["extended"]
         stock_on, outside = False, False
         # what the crypto polls use of the budget is not there for the stocks' extended-hours requests
-        sbudget = max(c["defaults"]["budget"] - est_per_hour([t.every for t in coins]), c["defaults"]["budget"] // 4)
+        sbudget = max(c["defaults"]["budget"] - est_per_hour([t.every for t in coins], [t.vol_every for t in coins]), c["defaults"]["budget"] // 4)
         if stocks:
             if not period or now - period_at > 1800:
                 try:
@@ -1144,7 +1156,8 @@ def run():
                 if tr.next_due <= now:
                     tr.next_due = (int(now) // tr.every + 1) * tr.every   # aligned, so polls coincide
         # the batch request carries no volume: read it per company, now and then
-        for tr in coins + (stocks if stock_on and not outside else []):
+        # (the ones read most often first, so a round of all the others doesn't hold them up)
+        for tr in sorted(coins + (stocks if stock_on and not outside else []), key=lambda t: t.vol_every):
             if time.time() >= tr.vol_due:
                 try:
                     tr.refresh_vol(ext)
@@ -1187,11 +1200,11 @@ def fit_budget(c):
     budget = c["defaults"]["budget"]
     if not tracked:
         return
-    est = est_per_hour([e["every"] for e in tracked])
+    est = est_entries(tracked)
     if est <= budget:
         return
     before = {e["symbol"]: e["every"] for e in tracked}
-    while est_per_hour([e["every"] for e in tracked]) > budget:
+    while est_entries(tracked) > budget:
         for e in tracked:
             e["every"] = e["every"] + max(1, e["every"] // 4)
     print(f"! {est} requests/hour would exceed the budget of {budget}; intervals stretched:")
@@ -1216,8 +1229,12 @@ def cmd_start(a):
     every = a.every or c["defaults"]["every"]
     if every < MIN_EVERY:
         sys.exit(f"--every must be at least {MIN_EVERY} seconds")
+    if a.vol_every is not None and a.vol_every < MIN_VOL_EVERY:
+        sys.exit(f"--vol-every must be at least {MIN_VOL_EVERY} seconds")
     for e in c["symbols"]:
         if e["symbol"] in syms:
+            if a.vol_every is not None:
+                e["vol_every"] = a.vol_every
             if not e.get("tracking"):
                 e["since"] = now_ms()
             e["tracking"], e["every"] = True, every
@@ -1267,7 +1284,7 @@ def cmd_add(a):
         write_static(sym, c, "stopped")
         added.append(sym)
     if added and not a.no_start:
-        cmd_start(argparse.Namespace(symbols=added, every=a.every))
+        cmd_start(argparse.Namespace(symbols=added, every=a.every, vol_every=None))
     elif added:
         cmd_status(a)
 
@@ -1426,7 +1443,7 @@ def cmd_status(a):
     c = load_cfg()
     pid = tracker_pid()
     tracked = [e for e in c["symbols"] if e.get("tracking")]
-    est = est_per_hour([e["every"] for e in tracked]) if tracked else 0
+    est = est_entries(tracked) if tracked else 0
     print(f"tracker: {'running (pid ' + str(pid) + ')' if pid else 'not running'}"
           f" · {est} requests/hour of a {c['defaults']['budget']} budget")
     m = read_js("market.js")
@@ -1495,13 +1512,19 @@ def cmd_ranges(a):
 def cmd_config(a):
     c = load_cfg()
     old_days = c["defaults"]["days"]
-    for k in ("every", "budget", "port"):
+    if a.page_days is not None and a.page_days < 0:
+        sys.exit("--page-days must be 0 (everything stored) or more")
+    for k in ("every", "budget", "port", "page_days"):
         v = getattr(a, k)
         if v is not None:
             c["defaults"][k] = v
     if a.extended is not None:
         c["defaults"]["extended"] = a.extended == "on"
     save_cfg(c)
+    if a.page_days is not None and not tracker_pid():   # a running tracker picks the change up itself
+        for e in c["symbols"]:
+            if os.path.isdir(os.path.join(STORE, e["symbol"])):
+                write_hist(e["symbol"], session_of(e["symbol"]), a.page_days)
     if a.days is not None:
         try:
             _, note = edit_settings(days=a.days)
@@ -1514,7 +1537,8 @@ def cmd_config(a):
             extend_all(c)
     d = c["defaults"]
     print(f"every  {d['every']}s   seconds between price checks when start has no --every\n"
-          f"days   {d['days']}     history kept on the page and loaded for new companies\n"
+          f"days   {d['days']}     history loaded from Yahoo for new companies (and when it grows)\n"
+          f"page-days {d['page_days'] or 'all'}  days of stored prices the page can page back through (0: all)\n"
           f"budget {d['budget']}  most Yahoo requests per hour\n"
           f"port   {d['port']}  where the pages send alarm changes (127.0.0.1 only)\n"
           f"extended {'on' if d['extended'] else 'off'}  pre-market (from 04:00) and after hours (to 20:00 New York) stored and tracked")
@@ -1530,6 +1554,7 @@ def main():
     s.add_argument("--every", type=int); s.set_defaults(fn=cmd_add)
     s = sub.add_parser("remove"); s.add_argument("symbols", nargs="+"); s.set_defaults(fn=cmd_remove)
     s = sub.add_parser("start"); s.add_argument("symbols", nargs="*"); s.add_argument("--every", type=int)
+    s.add_argument("--vol-every", type=int)
     s.set_defaults(fn=cmd_start)
     s = sub.add_parser("stop"); s.add_argument("symbols", nargs="*"); s.set_defaults(fn=cmd_stop)
     s = sub.add_parser("alarm"); s.add_argument("symbol"); s.add_argument("alarms", nargs="*")
@@ -1540,6 +1565,7 @@ def main():
     s = sub.add_parser("ranges"); s.add_argument("action", nargs="?", choices=["add", "rm"])
     s.add_argument("specs", nargs="*"); s.set_defaults(fn=cmd_ranges)
     s = sub.add_parser("config"); s.add_argument("--every", type=int); s.add_argument("--days", type=int)
+    s.add_argument("--page-days", type=int)
     s.add_argument("--budget", type=int); s.add_argument("--port", type=int)
     s.add_argument("--extended", choices=["on", "off"]); s.set_defaults(fn=cmd_config)
     s = sub.add_parser("mail", help="email alerts: stock mail --to ADDR [--account N]; stock mail off; --test")

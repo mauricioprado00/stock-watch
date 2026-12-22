@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Stock watch</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
   :root { --bg:#0f1115; --panel:#171a21; --fg:#e6e8ee; --muted:#8a90a0; --grid:#262a33;
           --up:#2fbf71; --down:#f0524f; --alarm:#ff9f1c; --line:#4da3ff; --off:#6b7280; }
@@ -125,11 +125,54 @@
   #toast { position:fixed; bottom:34px; left:50%; transform:translateX(-50%); background:#232833; border:1px solid #333a47;
            color:var(--fg); padding:8px 14px; border-radius:8px; display:none; gap:12px; align-items:center; z-index:9; }
   #toast button { background:none; border:0; color:var(--line); cursor:pointer; font:inherit; font-weight:600; }
+  canvas { touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  #modal { max-height:92vh; overflow-y:auto; }
+  body.lan #rangeCfg { display:none; }
+  #findBtn { display:none; }
+  /* phones, upright or on their side: rows that scroll sideways, and the rest of the screen for the chart */
+  @media (max-width:700px), (pointer:coarse) and (max-height:500px) {
+    body { height:100dvh; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    nav { flex-wrap:nowrap; padding:8px 8px 0; }
+    #links { display:flex !important; gap:6px; overflow-x:auto; min-width:0; scrollbar-width:none; }
+    nav a { flex:none; padding:8px 10px; gap:6px; }
+    #clock { display:none; }
+    #findBtn { display:block; flex:none; background:var(--panel); border:1px solid var(--grid); border-radius:7px;
+               padding:7px 10px; font:inherit; color:var(--fg); }
+    header { gap:2px 10px; padding:8px 12px 4px; }
+    #sym { font-size:17px; } #price { font-size:26px; } #chg { font-size:15px; }
+    #state { font-size:11px; padding:2px 8px; }
+    #ext, #range { font-size:12px; }
+    #alarmList { flex-wrap:nowrap; overflow-x:auto; max-width:100%; font-size:12px; scrollbar-width:none; }
+    #alarmList .chip { flex:none; }
+    #mShow button { padding:4px 10px; }
+    #ranges { margin:4px 0 0; width:100%; overflow-x:auto; scrollbar-width:none; }
+    #ranges button { flex:none; padding:7px 12px !important; }
+    #links::-webkit-scrollbar, #alarmList::-webkit-scrollbar, #ranges::-webkit-scrollbar { display:none; }
+    #wrap { margin:0 2px; min-height:0; }
+    #histnote { font-size:11px; gap:6px; padding-left:8px; max-width:100%; }
+    #histnote .sec { display:none; }
+    #offnote { padding:10px 18px; } #offnote b { font-size:16px; white-space:nowrap; } #offnote .x { font-size:24px; padding:6px; top:0; right:2px; }
+    #banner { font-size:17px; padding:8px 18px; width:max-content; max-width:92vw; }
+    #modalBg { align-items:flex-start; padding-top:12px; }   /* leaves room for the keyboard */
+    #modal { padding:16px; }
+    #addAlarm kbd { display:none; }
+    #alarmList .chip button { font-size:18px; padding:4px 8px; }
+    #modal input, #modal select { font-size:16px; }      /* smaller makes iPhones zoom in */
+    #find { top:12px; }
+    #toast { width:max-content; max-width:92vw; }
+    footer { padding:2px 12px 4px; font-size:11px; white-space:nowrap; overflow:hidden; }
+    footer .keys, #histnote .keys { display:none; }
+  }
+  @media (pointer:coarse) and (max-height:500px) {       /* on its side: height is scarce */
+    header { padding:4px 12px 2px; align-items:center; } #price { font-size:20px; }
+    #range, #alarmList, #mShow, footer { display:none; }
+    #ranges { width:auto; flex:1; margin:0; min-width:200px; }
+  }
 </style>
 </head>
 <body>
 <div id="banner" title="click to dismiss"></div>
-<nav id="nav"><span id="links" style="display:contents"></span><span id="clock"></span></nav>
+<nav id="nav"><button id="findBtn" title="find a stock" aria-label="Find a stock">🔍</button><span id="links" style="display:contents"></span><span id="clock"></span></nav>
 <header>
   <span id="sym">—</span>
   <span id="price">—</span>
@@ -148,7 +191,7 @@
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
-<footer><span id="upd"></span> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · <span id="stale"></span></footer>
+<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -203,7 +246,8 @@ const MCAT = {bought: ['#3fb950', '#10291a', '#c8f2d0'], sold: ['#f85149', '#351
               track: ['#4da3ff', '#12233a', '#cfe3ff'], other: ['#d29922', '#2e2410', '#f3dfae']};
 const MSHOW = {cat: 'category', details: 'details', price: 'price', point: 'point'};
 // what every marker shows: one setting for all charts, kept in the browser
-let mShow = (() => { try { return {cat: true, details: true, price: true, point: true, ...JSON.parse(localStorage.getItem('stockwatch.mshow') || '{}')}; }
+const PHONE = matchMedia('(max-width:700px), (pointer:coarse) and (max-height:500px)').matches;   // little room: points only, until asked for more
+let mShow = (() => { try { return {cat: !PHONE, details: !PHONE, price: !PHONE, point: true, ...JSON.parse(localStorage.getItem('stockwatch.mshow') || '{}')}; }
                      catch { return {cat: true, details: true, price: true, point: true}; } })();
 function renderMShow() {
   $('mShow').innerHTML = 'markers: ' + Object.entries(MSHOW).map(([k, n]) =>
@@ -254,6 +298,7 @@ function stateOf(sym) {
 }
 
 const curRange = () => rangeLabel;
+let navShown = null;
 function navRender() {
   const syms = (window.SYMBOLS || []).map(e => e.symbol);
   $('links').innerHTML = syms.map(s => {
@@ -266,6 +311,11 @@ function navRender() {
       <b>${s}</b><span class="p">${q && q.price != null ? fmt(q.price) : '…'}</span>
       <span class="${cls}">${ch == null ? '' : (ch >= 0 ? '+' : '') + fmt(ch) + '%'}</span></a>`;
   }).join('');
+  const box = $('links'), on = box.querySelector('a.on');     // on a phone the list scrolls: start at the open stock
+  if (on && navShown !== SYM && box.scrollWidth > box.clientWidth) {
+    navShown = SYM;
+    box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - 8;
+  }
 }
 
 function pollAll() {
@@ -371,6 +421,11 @@ function buildRanges() {
     `<button class="${l === rangeLabel ? 'on' : ''} ${RANGES.includes(l) ? '' : 'temp'}" data-r="${l}"
       ${RANGES.includes(l) ? '' : 'title="not in your list: ⚙ to keep it"'}>${l}</button>`).join('');
   $('rangeBtns').querySelectorAll('button').forEach(b => b.onclick = () => setRange(b.dataset.r));
+  const box = $('ranges'), on = $('rangeBtns').querySelector('.on');     // on a phone the row scrolls: keep the chosen one in sight
+  if (on && box.scrollWidth > box.clientWidth) {
+    const b = box.getBoundingClientRect(), o = on.getBoundingClientRect();
+    if (o.left < b.left || o.right > b.right) box.scrollLeft += (o.left + o.right - b.left - b.right) / 2;
+  }
 }
 function setRange(l) {
   rangeLabel = l; buildRanges(); draw(); navRender();
@@ -398,7 +453,7 @@ function openRangeSettings() {
     <div class="rchips" id="mChips">${chips()}</div>
     <label>Add a range</label>
     <div class="row"><input id="mRange" placeholder="e.g. 2h, 90m, 3d, 2W, 3mo"><button id="mAddR" style="font:inherit;padding:0 14px;border-radius:7px;border:1px solid #333a47;background:#1f232c;color:var(--fg);cursor:pointer">Add</button></div>
-    <label>History kept (days)</label>
+    <label>History loaded from Yahoo (days) · the page keeps every stored day</label>
     <input id="mDays" type="number" min="1" max="730" value="${HISTDAYS}" style="width:120px">
     <div class="hint">m minutes · h hours · Day a whole session · d days · W weeks · mo months.
       Past 29 days Yahoo has 5-minute prices; past 59 days hourly ones.</div>
@@ -652,14 +707,14 @@ function loadSel() {
   try { const v = JSON.parse(localStorage.getItem(selKey()) || 'null'); sel = v && v.t1 > v.t0 ? v : null; } catch { sel = null; }
 }
 // where the pointer is over the selection: 'track' (its button), 'a' / 'b' (its left / right edge), or null
-function selHit(x, y) {
-  const S = SC && SC.sel;
+function selHit(x, y, reach = 6) {
+  const S = SC && SC.sel, m = reach > 6 ? 6 : 0;      // m: a little margin for fingers
   if (!sel || !S) return null;
-  const b = S.buttons.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+  const b = S.buttons.find(b => x >= b.x - m && x <= b.x + b.w + m && y >= b.y - m && y <= b.y + b.h + m);
   if (b) return b;
   if (y < SC.T || y > SC.T + SC.ph) return null;
   const da = Math.abs(x - S.xa), db = Math.abs(x - S.xb);
-  if (Math.min(da, db) > 6) return null;
+  if (Math.min(da, db) > reach) return null;
   return db <= da ? 'b' : 'a';
 }
 // the price axis (right of the chart): drag up to stretch the prices, down to squeeze them; double-click: automatic again
@@ -723,6 +778,125 @@ cv.addEventListener('mousemove', e => {
   draw();
 });
 cv.addEventListener('mouseleave', () => { hoverX = hoverY = null; tip.style.display = 'none'; draw(); });
+// ---------------------------------------------------------------- touch: one finger moves in time, hold then drag measures,
+// a tap reads the price there, two taps add a marker, holding the price axis sets an alarm, two fingers change the range, the price axis stretches as with the mouse
+const TOUCH_REACH = 20;
+let tc = null;      // the touch going on: {mode: 'wait' | 'pan' | 'sel' | 'axis' | 'pinch' | 'done', ...}
+let lastX = 0, axisTapAt = 0, lastTap = null;
+const inChartY = y => Math.max(SC.T, Math.min(SC.T + SC.ph, y));
+const touchXY = t => { const b = cv.getBoundingClientRect(); return [t.clientX - b.left, t.clientY - b.top]; };
+const fingers = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+const timeAtX = x => SC.tAt(Math.max(SC.L, Math.min(SC.L + SC.pw, x)));
+const hoverOff = () => { hoverX = hoverY = null; tip.style.display = 'none'; };
+function touchSel(x, y, keep) {            // start measuring at x, or move one end of the selection (keep: the other end)
+  hoverOff();
+  sel = keep == null ? {t0: timeAtX(x), t1: timeAtX(x), dragging: true, x0: x, y0: y}
+                     : {t0: keep, t1: timeAtX(x), dragging: true, x0: x, y0: y, resize: {...sel}};
+  tc.mode = 'sel'; draw();
+}
+function touchSelEnd(cancel) {
+  const before = sel && sel.resize;
+  if (sel && (cancel || !tc.moved)) sel = before ? {...before, dragging: false} : null;
+  else if (sel) {
+    const t0 = Math.min(sel.t0, sel.t1), t1 = Math.max(sel.t0, sel.t1);
+    sel = t1 > t0 ? {t0, t1, dragging: false, track: !!(before && before.track && t1 >= before.t1)} : null;
+  }
+  saveSel(); draw();
+}
+function touchTap(x, y) {
+  if (addMode) { alarmClick(y); return; }
+  if (onAxis(x)) {                         // twice on the price axis: automatic again
+    if (Date.now() - axisTapAt < 400 && yZoom !== 1) { yZoom = 1; draw(); }
+    axisTapAt = Date.now(); return;
+  }
+  const two = lastTap && Date.now() - lastTap.at < 400 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30;
+  lastTap = two ? null : {x, y, at: Date.now()};
+  if (two) {
+    const p = SC.pointAt(Math.max(SC.L, Math.min(SC.L + SC.pw, lastX)));
+    hoverOff(); draw(); if (p) openMarker(null, p);
+    return;
+  }
+  lastX = x;                               // the marker goes where the first tap showed the price
+  const h = selHit(x, y, TOUCH_REACH);
+  if (h && h.act) { lastTap = null; h.act(); saveSel(); draw(); return; }
+  if (sel) { sel = null; saveSel(); hoverOff(); draw(); return; }
+  const k = MK.find(k => Math.hypot(k.x - x, k.y - y) < TOUCH_REACH || (x >= k.bx && x <= k.bx + k.bw && y >= k.by && y <= k.by + k.bh));
+  if (k) { openMarker(k.m); return; }
+  if (hoverX != null && Math.abs(hoverX - x) < TOUCH_REACH) hoverOff(); else { hoverX = x; hoverY = y; }
+  draw();
+}
+cv.addEventListener('touchstart', e => {
+  e.preventDefault();                      // no made-up mouse events after it
+  if (findOpen) findShow(false);
+  if (!SC) return;
+  if (tc) clearTimeout(tc.hold);
+  if (e.touches.length > 1) {
+    if (tc && tc.mode === 'sel') touchSelEnd(true);
+    if (tc && tc.mode === 'alarm') { hoverOff(); tc.mode = 'done'; draw(); }
+    tc = e.touches.length === 2 ? {mode: 'pinch', d: fingers(e)} : {mode: 'done'};
+    return;
+  }
+  const [x, y] = touchXY(e.touches[0]);
+  tc = {mode: 'wait', x0: x, y0: y, x, y};
+  if (addMode) return;
+  if (onAxis(x)) {
+    tc.axis = true; tc.z0 = yZoom;
+    tc.hold = setTimeout(() => { if (navigator.vibrate) navigator.vibrate(15); tc.mode = 'alarm'; hoverX = null; hoverY = inChartY(y); draw(); }, 350);
+    return;
+  }
+  const h = selHit(x, y, TOUCH_REACH);
+  if (h === 'a' || h === 'b') { tc.edge = h; return; }
+  if (h) return;
+  tc.hold = setTimeout(() => { if (navigator.vibrate) navigator.vibrate(15); touchSel(x, y); }, 350);
+}, {passive: false});
+cv.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (!tc || !SC || tc.mode === 'done') return;
+  if (tc.mode === 'pinch') {
+    if (e.touches.length < 2) return;
+    const k = fingers(e) / tc.d, list = rangeList(), i = list.indexOf(rangeLabel);
+    if (k < 1.35 && k > 0.74) return;
+    const j = Math.max(0, Math.min(list.length - 1, i + (k > 1 ? -1 : 1)));   // fingers apart: a shorter range
+    tc.d = fingers(e);
+    if (j !== i) { hoverOff(); setRange(list[j]); }
+    return;
+  }
+  const [x, y] = touchXY(e.touches[0]), dx = x - tc.x;
+  if (tc.mode === 'wait') {
+    if (Math.hypot(x - tc.x0, y - tc.y0) < 8) return;
+    clearTimeout(tc.hold);
+    if (addMode) { tc.mode = 'done'; return; }
+    if (tc.axis) tc.mode = 'axis';
+    else if (tc.edge) touchSel(x, y, tc.edge === 'a' ? SC.sel.tb : SC.sel.ta);
+    else { tc.mode = 'pan'; hoverOff(); }
+  }
+  if (tc.mode === 'alarm') { hoverY = inChartY(y); draw(); }
+  else if (tc.mode === 'axis') { yZoom = Math.max(0.05, Math.min(20, tc.z0 * Math.exp((y - tc.y0) * 0.006))); draw(); }
+  else if (tc.mode === 'sel') {
+    if (Math.abs(x - tc.x0) >= 4) tc.moved = true;
+    sel.t1 = timeAtX(x); draw();
+  } else if (tc.mode === 'pan') {
+    const r = parseRange(rangeLabel);
+    if (r && r.day) {                      // one session per screen: a swipe turns the page
+      if (Math.abs(x - tc.x0) > 60) { tc.mode = 'done'; step(x > tc.x0 ? -1 : 1); }
+    } else if (r) pan(-dx / SC.pw * r.minutes * 60000);
+  }
+  tc.x = x; tc.y = y;
+}, {passive: false});
+function touchDone(e) {
+  e.preventDefault();
+  if (!tc) return;
+  clearTimeout(tc.hold);
+  if (tc.mode === 'sel') touchSelEnd(e.type === 'touchcancel');
+  else if (tc.mode === 'alarm') {
+    const y = hoverY; hoverOff(); tc.mode = 'done'; draw();
+    if (e.type === 'touchend') alarmClick(y, true);
+  } else if (tc.mode === 'wait' && e.type === 'touchend') touchTap(tc.x0, tc.y0);
+  tc = e.touches.length ? {mode: 'done'} : null;      // lifting one of two fingers doesn't start a drag
+}
+cv.addEventListener('touchend', touchDone, {passive: false});
+cv.addEventListener('touchcancel', touchDone, {passive: false});
+$('findBtn').onclick = () => findShow(true);
 $('banner').onclick = () => { dismissedAt = Date.now(); $('banner').style.display = 'none'; };
 new ResizeObserver(draw).observe(wrap);
 
@@ -739,6 +913,7 @@ const alarmNear = py => D && SC && D.alarms.find(a => Math.abs(SC.T + (SC.hi - a
 const lastPrice = () => D && D.points.length ? D.points[D.points.length - 1][1] : null;
 window.API = undefined;
 function loadApi() { load('api.js'); }
+window.onLan = () => document.body.classList.add('lan');   // served by lan.py: alarms and markers can be changed, settings can't
 
 function setAddMode(on) {
   addMode = on;
@@ -751,11 +926,12 @@ function setAddMode(on) {
   draw();
 }
 $('addAlarm').onclick = () => setAddMode(!addMode);
-cv.addEventListener('click', e => {
-  if (!addMode || !D || !SC) return;
-  const over = alarmNear(e.offsetY);
-  if (over) confirmRemove(over); else openAdd(priceAt(e.offsetY));
-});
+function alarmClick(y, force) {
+  if (!(addMode || force) || !D || !SC) return;
+  const over = alarmNear(y);
+  if (over) confirmRemove(over); else openAdd(priceAt(y));
+}
+cv.addEventListener('click', e => alarmClick(e.offsetY));
 
 function modal(html, onOk) {
   $('modal').innerHTML = html;
@@ -884,6 +1060,7 @@ function showHelp() {
     <tr><td>${k('g', 'p')} ${k('g', 'n')}</td><td>previous / next period of the current range (look back in history)</td></tr>
     <tr><td>${k('←')} ${k('→')}</td><td>move back / forward a tenth of the range (a whole day on Day); with Shift, a whole period</td></tr>
     <tr><td>swipe sideways</td><td>on a touchpad, drag the chart back and forward in time</td></tr>
+    <tr><td>on a phone</td><td>drag to move in time · hold, then drag, to measure · tap to read a price · tap twice to add a marker · hold the price axis, slide and let go to set an alarm · pinch for a shorter or longer range</td></tr>
     <tr><td>${k('g', 'l')}</td><td>back to live</td></tr>
     <tr><td>markers: …</td><td>turn the category, details, price or point on or off for every marker on every chart</td></tr>
     <tr><td>drag the price axis</td><td>up stretches the prices, down squeezes them · double-click the axis: automatic again</td></tr>
@@ -1038,7 +1215,7 @@ function histNote(atLive, pts, multi) {
   const el = $('histnote');
   if (atLive) { el.style.display = 'none'; return; }
   const f = t => new Date(t).toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ' ' + hhmm(t);
-  el.innerHTML = `history · ${f(pts[0][0])} → ${f(pts[pts.length - 1][0])} · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd>
+  el.innerHTML = `<span><span class="sec">history · </span>${f(pts[0][0])} → ${f(pts[pts.length - 1][0])}<span class="keys"> · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd></span></span>
     <button title="g l">back to live ▶▶</button>`;
   el.querySelector('button').onclick = toLive;
   el.style.display = 'flex';
@@ -1149,10 +1326,15 @@ function draw() {
     ctx.fillStyle = '#8a90a0'; ctx.textAlign = 'left'; ctx.fillText(fmt(v, step < 1 ? 2 : 0), L + pw + 8, y(v));
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  let labelEnd = -1e9;           // time labels that would run into the one before are left out
   const vline = (px, label) => {
     ctx.strokeStyle = '#1d2129';
     ctx.beginPath(); ctx.moveTo(Math.round(px) + .5, T); ctx.lineTo(Math.round(px) + .5, T + ph); ctx.stroke();
-    if (label) { ctx.fillStyle = '#8a90a0'; ctx.fillText(label, Math.max(px, L + ctx.measureText(label).width / 2), T + ph + 7); }
+    if (!label) return;
+    const w = ctx.measureText(label).width, cx = Math.max(px, L + w / 2);
+    if (cx - w / 2 < labelEnd + 8) return;
+    labelEnd = cx + w / 2;
+    ctx.fillStyle = '#8a90a0'; ctx.fillText(label, cx, T + ph + 7);
   };
   if (multi) {
     const starts = [];          // New York trading days: after hours run past midnight in Europe
@@ -1346,7 +1528,7 @@ function draw() {
         [`average ${fmt(st.mean)} · geometric ${fmt(st.geo)} · median ${fmt(st.median)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         [`trimmed mean ${fmt(st.trimmed)} · most time at ${fmt(st.mode)}`, '12px system-ui, sans-serif', '#e6e8ee'],
         st.vol ? [`VWAP ${fmt(st.vwap)} · ${shares(st.vol)} shares${st.perMin ? ` · ${shares(Math.round(st.perMin))}/min` : ''}`, '12px system-ui, sans-serif', '#e6e8ee']
-               : [st.pending ? 'VWAP: volume not read yet (every 5 min)' : 'VWAP: no volume here (none outside regular hours)',
+               : [st.pending ? 'VWAP: volume not read yet' : 'VWAP: no volume here (none outside regular hours)',
                   '12px system-ui, sans-serif', '#8a90a0'],
         [`${day(ta)}${hhmm(ta, !multi)} → ${sel.track ? 'now' : day(tb) + hhmm(tb, !multi)}`, '12px system-ui, sans-serif', '#8a90a0']];
       // the right end at or near the latest price (within 3 minutes, or 24 px on screen):
@@ -1393,7 +1575,8 @@ function draw() {
     }
     if (sel.dragging) { tip.style.display = 'none'; return; }
   }
-  if (addMode && hoverY != null && hoverY >= T && hoverY <= T + ph) {
+  const byTouch = tc && tc.mode === 'alarm';
+  if ((addMode || byTouch) && hoverY != null && hoverY >= T && hoverY <= T + ph) {
     const v = priceAt(hoverY), c = acol(D.alarms.length), over = alarmNear(hoverY);
     tip.style.display = 'none';
     ctx.save(); ctx.strokeStyle = over ? '#f0524f' : c; ctx.lineWidth = 1.5; ctx.setLineDash(over ? [3, 3] : []);
@@ -1403,8 +1586,8 @@ function draw() {
     ctx.fillText(fmt(v), L + pw + 7, hoverY);
     ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = over ? '#f0524f' : c; ctx.textBaseline = 'bottom';
     ctx.textAlign = 'right';
-    ctx.fillText(over ? `click to remove ${over.op === '>=' ? '≥' : '≤'} ${fmt(over.price)}`
-                      : `click to set an alarm when it ${v >= last ? 'rises to' : 'falls to'} ${fmt(v)}`, L + pw - 6, hoverY - 4);
+    ctx.fillText(over ? `${byTouch ? 'let go' : 'click'} to remove ${over.op === '>=' ? '≥' : '≤'} ${fmt(over.price)}`
+                      : `${byTouch ? 'let go' : 'click'} to set an alarm when it ${v >= last ? 'rises to' : 'falls to'} ${fmt(v)}`, L + pw - 6, hoverY - 4);
     return;
   }
   if (hoverX != null && hoverX >= L && hoverX <= L + pw) {
@@ -1422,7 +1605,7 @@ function draw() {
     const bk = extKind(best[0]);
     tip.textContent = `${w}  ${fmt(best[1])}${bk ? '  · ' + EXT_NAME[bk] : ''}${extra}`;
     tip.style.display = 'block';
-    tip.style.left = Math.min(px + 12, W - 190) + 'px'; tip.style.top = Math.max(py - 34, 0) + 'px';
+    tip.style.left = Math.max(0, Math.min(px + 12, W - Math.max(190, tip.offsetWidth + 4))) + 'px'; tip.style.top = Math.max(py - 34, 0) + 'px';
   }
 }
 </script>

@@ -32,9 +32,13 @@ measure.
   then 5-minute, hourly, daily). The last 7 days are also checked for holes (a request
   that failed, a stop mid-day): any minute with no stored price, pre-market and
   after hours included, gets Yahoo's 1-minute bar.
-- Prices are stored per New York trading day in `store/SYMBOL/DAY.jsonl`.
+- Prices are stored per New York trading day in `store/SYMBOL/DAY.jsonl`. The page can
+  page back through every stored day; `stock config --page-days N` limits it to the
+  last N days (0, the default, keeps them all). `--days` only sets how far back new
+  companies are loaded from Yahoo.
 - Volume is stored per 1-minute bar in `store/SYMBOL/vol-DAY.jsonl` (time,
-  (high+low+close)/3, shares), read every 5 minutes while tracking. Yahoo has no
+  (high+low+close)/3, shares), read every 5 minutes while tracking
+  (`stock start ANT --vol-every 60` reads one company's more often). Yahoo has no
   volume outside regular hours. Dragging to measure shows the average, median,
   trimmed mean, the price with the most time spent at it, and VWAP.
 - Pre-market (04:00–09:30 New York) and after hours (16:00–20:00) are stored and
@@ -54,6 +58,14 @@ measure.
   (the address is kept in the git-ignored `mail.json`), followed by an email for
   every further 2% a buy alarm's price falls, and by one when a company you bought (a marker labelled "bought", or a
   buy alarm that went off) falls 2% within 10 minutes.
+
+## On the phone
+
+`python3 lan.py` serves the pages to other devices on the home
+network; it prints the link (with a key) to open on the phone.
+Drag moves in time, hold then drag measures, a tap reads a price, two
+taps add a marker, holding the price axis (slide, let go) sets an alarm, a
+pinch changes the range. Settings can only be changed on the computer.
 
 ## Deploy
 

@@ -22,3 +22,6 @@ mail.json
 mine.json
 mine-*.js
 store/*/hits-*.json
+
+# The key other devices need to see the pages (lan.py)
+lan.key
