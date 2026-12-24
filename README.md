@@ -23,6 +23,22 @@ stock open COST              # the page in the browser
 stocks and ranges, page back through history, set alarms and markers, drag to
 measure.
 
+The MA button (or `m`) adds moving average lines: number of bars, bar size (1m,
+5m, 1h, 1 day), simple or exponential. They are worked out from every stored
+price, whatever range is shown, and kept in the browser. Older days are stored
+every 5 minutes or hourly, so 1m and 5m lines start where prices are that fine.
+With extended hours hidden (`e`), the intraday bars leave them out too.
+Pointing at the chart shows how far the price is from each line, in % of the average.
+Each line can have dashed lines a set percentage below or above it (-20, -35); click its label to edit it.
+The bell on its label sets an alarm, with your own words, for when the stock shown reaches the average or one
+of its dashed lines. The lines are on every stock, their alarms only on the one you set them on; the tracker
+checks them, so they go off with the page closed too. They count extended hours, whether shown or not.
+
+The Vol button (or `v`) draws the volume as a smooth wave behind the price, on any range and in history too.
+It always fits the chart: height is in proportion to the shares traded per minute in the time shown, except the
+busiest 3%, mostly the open and the close, which is squeezed under 90% of the chart's height. While tracking, it ends at the
+last volume read, up to 5 minutes ago. Where no volume is stored (outside regular hours, some older days) there is no wave.
+
 ## How it works
 
 - One tracker process polls every tracked company in a single request (up to

@@ -10,6 +10,7 @@
   stock stop [SYM...]                   stop tracking all companies, or only the named ones
   stock alarm SYM [ALARM...]            add alarms, e.g. '>=1095:sell' '<=1080:COST dropped below 1080'
               [--rm PRICE] [--clear]    remove the alarm(s) at PRICE, or all of the company's alarms
+                                        (alarms on a moving average are set on the page: the bell on its label)
   stock open [SYM]                      open the page in the browser
   stock markers SYM [--rm T]           list the notes pinned on the chart (add them by clicking it)
   stock ranges [add|rm RANGE...]       the page's range buttons (and ?r= values): 2h, 90m, 3d, 2W, 3mo, Day
@@ -44,7 +45,7 @@ While the tracker runs, the pages can add and remove alarms through a small web 
 127.0.0.1 (port in stock config). It only accepts requests carrying the random code the
 tracker writes to api.js, which only your own local pages can read.
 """
-import argparse, bisect, json, math, os, re, secrets, signal, subprocess, sys, threading, time, urllib.request
+import argparse, bisect, collections, json, math, os, re, secrets, signal, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -415,7 +416,13 @@ def load_hits(sym, day):
     return {}
 
 
+def ma_key(ma):
+    return f"{ma['type']}-{ma['n']}-{ma['bar']}"
+
+
 def akey(a):
+    if a.get("ma"):              # on a moving average, or a % off it: its price moves, so it can't be the key
+        return f"{a['op']}{ma_key(a['ma'])}{a['off']:+g}%"
     return f"{a['op']}{float(a['price'])}"
 
 
@@ -683,7 +690,7 @@ def write_mine(sym, e, hits=None):
     """mine-SYM.js, the page's alarms and markers, from the saved list (not a tracker's copy, which
     lags behind an edit until its next poll); hits by alarm key, read from the store when not given."""
     hits = load_hits(sym, session_of(sym)) if hits is None else hits
-    alarms = [{**a, "price": float(a["price"]), "hits": hits.get(akey(a), [])} for a in e.get("alarms") or []]
+    alarms = [{**a, "price": None if a.get("ma") else float(a["price"]), "hits": hits.get(akey(a), [])} for a in e.get("alarms") or []]
     wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": [norm_marker(m) for m in e.get("markers") or []]})
 
 
@@ -693,17 +700,115 @@ def write_static(sym, c, state):
     session = session_of(sym)
     hv = write_hist(sym, session, c["defaults"]["page_days"])
     hits = load_hits(sym, session)
-    alarms = [{**a, "armed": False, "hits": hits.get(akey(a), [])} for a in e.get("alarms", [])]
+    alarms = [{"price": None, **a, "armed": False, "hits": hits.get(akey(a), [])} for a in e.get("alarms", [])]
     write_data(sym, days=c["defaults"]["days"], pts=load_day(sym, session), session=session, meta=load_meta(sym), alarms=alarms,
                state=state, every=e.get("every"), hist_version=hv)
 
 
 def hit(a, p):
+    if a["price"] is None:       # an average without enough bars yet
+        return False
     return p >= a["price"] if a["op"] == ">=" else p <= a["price"]
 
 
 def rearm(a, p):
+    if a["price"] is None:
+        return False
+    if a.get("ma"):              # back on the other side of the average by half a percent
+        return p < a["price"] * 0.995 if a["op"] == ">=" else p > a["price"] * 1.005
     return p < a["price"] - 1 if a["op"] == ">=" else p > a["price"] + 1
+
+
+# ---------------------------------------------------------------- moving averages, for the alarms on them
+
+MA_BARS = {"1m": 60000, "5m": 300000, "1h": 3600000, "1d": 0}
+
+
+class Average:
+    """One moving average, fed a company's prices in order. The same bars and rules as the page's
+    maCompute(): bars start at the open, day bars are the regular session's and end at the official close,
+    and the bar being made counts with the price so far."""
+    def __init__(self, ma, meta, days):
+        self.n, self.ms, self.ema = ma["n"], MA_BARS[ma["bar"]], ma["type"] == "EMA"
+        self.allday, self.daily = all_day(meta), meta.get("daily") or {}
+        self.since = ny_day(now_ms() - (days + 5) * 86400000)      # the days the page knows official closes of
+        self.last, self.e = collections.deque(maxlen=self.n), None  # the last n closes, the exponential average
+        self.day = self.bar = self.price = self.kind = None
+        self.coarse = False
+
+    def close(self, v):
+        if self.e is not None:
+            self.e += 2 / (self.n + 1) * (v - self.e)
+        self.last.append(v)
+        if self.e is None and len(self.last) == self.n:
+            self.e = sum(self.last) / self.n
+
+    def official(self):
+        v = self.daily.get(self.day) if self.day >= self.since else None
+        return v[1] if v else self.price
+
+    def start_day(self, day, pts):
+        """pts: what is stored of the day, to see whether its prices are fine enough for the bar size."""
+        if not self.ms:
+            if self.day is None:         # official closes from before the first stored price
+                for d in sorted(self.daily):
+                    if self.since <= d < day:
+                        self.close(self.daily[d][1])
+            elif self.bar is not None:
+                self.close(self.official())
+                self.bar = None
+        self.day = day
+        self.o, self.c = regular(day, self.allday)
+        if self.ms:
+            reg = [t for t, _ in pts if self.o <= t < self.c]
+            gaps = sorted(b - a for a, b in zip(reg, reg[1:]))
+            self.coarse = bool(gaps) and gaps[len(gaps) // 2] > self.ms * 1.5
+            if self.coarse:
+                self.last.clear()
+                self.e = self.bar = None
+
+    def feed(self, t, p):
+        self.kind = None if self.o <= t < self.c else "pre" if t < self.o else "post"
+        if not self.ms:
+            if not self.kind:
+                self.bar, self.price = self.day, p
+            return
+        if self.coarse:
+            return
+        frm = {"pre": self.o - int(PRE * 1000), "post": self.c}.get(self.kind, self.o)
+        b = frm + (t - frm) // self.ms * self.ms
+        if self.bar is not None and b != self.bar:
+            self.close(self.price)
+        self.bar, self.price = b, p
+
+    def value(self):
+        """The average as it stands after the last price fed, or None without enough bars."""
+        if self.coarse:
+            return None
+        if self.bar is None:             # day bars, before the open
+            return None if len(self.last) < self.n else self.e if self.ema else sum(self.last) / self.n
+        if len(self.last) < self.n - 1:
+            return None
+        if self.ema and self.e is not None:
+            return self.e + 2 / (self.n + 1) * (self.price - self.e)
+        return (sum(list(self.last)[-(self.n - 1):]) + self.price) / self.n
+
+
+def average_of(sym, ma, meta, days, session, pts):
+    """An Average fed with every stored price, up to the session's."""
+    av, fix = Average(ma, meta, days), split_fix(meta)
+    for day in [d for d in day_files(sym) if d < session] + [session]:
+        ps = pts if day == session else load_day(sym, day)
+        if day != session:               # one price per minute, as the page has them
+            ps = list({t // 60000: [t, p] for t, p in ps}.values())
+        if not ps:
+            continue
+        if fix:
+            ps = fix(ps, [])[0]
+        av.start_day(day, ps)
+        for t, p in ps:
+            av.feed(t, p)
+    return av
 
 
 # ---------------------------------------------------------------- the tracker process
@@ -806,10 +911,35 @@ class Track:
         cur = self.pts[-1][1] if self.pts else None
         old = {akey(a): a for a in getattr(self, "alarms", [])}
         self.alarms = []
-        for a in e.get("alarms", []):
+        saved = [{**a, "price": None if a.get("ma") else float(a["price"])} for a in e.get("alarms", [])]
+        self.levels(saved)
+        for a in saved:
             k = akey(a)
             armed = old[k]["armed"] if k in old else (cur is None or not hit(a, cur))
-            self.alarms.append({**a, "price": float(a["price"]), "armed": armed, "hits": hits.get(k, [])})
+            self.alarms.append({**a, "armed": armed, "hits": hits.get(k, [])})
+
+    def levels(self, alarms, new=None):
+        """Set the price of the alarms on moving averages: where the average (or the % off it) stands now.
+        new: the price just added. The averages are worked out afresh for a new session or new history."""
+        sig = (self.session, self.hist_version, self.days, id(self.meta))
+        if getattr(self, "avg_sig", None) != sig:
+            self.avg_sig, self.avgs = sig, {}
+        keys = {ma_key(a["ma"]): a["ma"] for a in alarms if a.get("ma")}
+        self.avgs = {k: v for k, v in self.avgs.items() if k in keys}
+        for k, ma in keys.items():
+            try:
+                if k not in self.avgs:
+                    self.avgs[k] = average_of(self.sym, ma, self.meta, self.days, self.session, self.pts)
+                elif new:
+                    self.avgs[k].feed(*new)
+            except Exception as ex:      # never let an average stop the prices and the other alarms
+                self.avgs.pop(k, None)
+                log(f"{self.sym}: could not work out {k}: {ex!r}")
+        for a in alarms:
+            if a.get("ma"):
+                av = self.avgs.get(ma_key(a["ma"]))
+                v = av.value() if av else None
+                a["price"] = None if v is None else round(v * (1 + a["off"] / 100), 4)
 
     def tick(self, t, p, prev_close, days):
         day = ny_day(t)
@@ -829,6 +959,7 @@ class Track:
             return
         self.pts.append([t, p])
         append(self.sym, [[t, p]])
+        self.levels(self.alarms, (t, p))
         fired = False
         for a in self.alarms:
             if a["armed"] and hit(a, p):
@@ -836,9 +967,9 @@ class Track:
                 a["hits"].append([t, p])
                 fired = True
                 subprocess.Popen([SAY, a["say"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                log(f"ALARM {self.sym} {a['op']}{a['price']} at {p}")
+                log(f"ALARM {self.sym} {akey(a)} at {p}" + (f" (level {a['price']})" if a.get("ma") else ""))
                 self.email(f"{self.sym} {p:,.2f}: {a['say']}", t, p,
-                           f"Alarm {a['op']} {a['price']:,.2f} went off.")
+                           f"Alarm {a['op']} {a['price']:,.2f}{' (' + ma_words(a) + ')' if a.get('ma') else ''} went off.")
                 if a["op"] == "<=":      # a buy: follow the price down from here
                     self.watch = True
                     self.falls[akey(a)] = {"say": a["say"], "from": a["price"],
@@ -905,7 +1036,8 @@ class Track:
 
 
 class Api(BaseHTTPRequestHandler):
-    """POST /alarm {token, symbol, op, price, say}   POST /alarm/remove {token, symbol, op, price}"""
+    """POST /alarm {token, symbol, op, price, say}   POST /alarm/remove {token, symbol, op, price}
+    On a moving average, instead of price: ma {type, n, bar} and off, the % from it (0, -20...)."""
     token = None
 
     def reply(self, code, obj):
@@ -934,9 +1066,10 @@ class Api(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "bad token: reload the page"})
             sym = str(req.get("symbol", "")).upper()
             if self.path == "/alarm":
-                a = make_alarm(sym, req.get("op"), req.get("price"), req.get("say"))
+                a = (make_ma_alarm(sym, req.get("op"), req["ma"], req.get("off"), req.get("say")) if req.get("ma") else
+                     make_alarm(sym, req.get("op"), req.get("price"), req.get("say")))
                 alarms = edit_alarms(sym, add=[a])
-                log(f"{sym}: alarm {a['op']}{a['price']} \"{a['say']}\" set from the page")
+                log(f"{sym}: alarm {akey(a)} \"{a['say']}\" set from the page")
             elif self.path == "/marker":
                 ms = edit_markers(sym, add=req)
                 return self.reply(200, {"ok": True, "markers": ms})
@@ -948,7 +1081,8 @@ class Api(BaseHTTPRequestHandler):
                 log(f"ranges set from the page: {' '.join(settings['ranges'])}, {settings['days']} days")
                 return self.reply(200, {"ok": True, **settings, "note": note})
             elif self.path == "/alarm/remove":
-                key = f"{req.get('op')}{float(req.get('price'))}"
+                key = akey(make_ma_alarm(sym, req.get("op"), req["ma"], req.get("off")) if req.get("ma") else
+                           {"op": req.get("op"), "price": req.get("price")})
                 alarms = edit_alarms(sym, remove=[key])
                 log(f"{sym}: alarm {key} removed from the page")
             else:
@@ -1316,6 +1450,27 @@ def make_alarm(sym, op, price, words=None):
             "say": words or f"{sym} {'reached' if op == '>=' else 'dropped below'} {price:g}"}
 
 
+def ma_words(a):
+    ma, off = a["ma"], a["off"]
+    unit = {"1d": "day", "1h": "hour", "5m": "times 5 minute", "1m": "minute"}[ma["bar"]]
+    return (f"{abs(off):g}% {'below' if off < 0 else 'above'} " if off else "") + f"its {ma['n']} {unit} average"
+
+
+def make_ma_alarm(sym, op, ma, off=0, words=None):
+    """An alarm on a moving average of this company, or on a line `off` % from it (-20: 20% below)."""
+    if op not in (">=", "<="):
+        raise ValueError("the alarm needs >= (rises to) or <= (falls to)")
+    if not isinstance(ma, dict) or ma.get("type") not in ("SMA", "EMA") or ma.get("bar") not in MA_BARS \
+            or type(ma.get("n")) is not int or not 2 <= ma["n"] <= 1000:
+        raise ValueError("bad moving average")
+    off = round(float(off or 0), 4)
+    if not -100 < off <= 500:
+        raise ValueError("the % from the average must be between -100 and 500")
+    a = {"op": op, "ma": {k: ma[k] for k in ("type", "n", "bar")}, "off": off}
+    words = re.sub(r"[\x00-\x1f]", " ", (words or "").strip())[:100]
+    return {**a, "say": words or f"{sym} {'rose' if op == '>=' else 'fell'} to {ma_words(a)}"}
+
+
 def edit_alarms(sym, add=(), remove=(), clear=False):
     """Add alarm dicts, remove by key (">=1095.0") or price; returns the company's alarms."""
     with CFG_LOCK:
@@ -1326,10 +1481,10 @@ def edit_alarms(sym, add=(), remove=(), clear=False):
         if clear:
             e["alarms"] = []
         for r in remove:
-            e["alarms"] = [x for x in e["alarms"] if akey(x) != r and str(float(x["price"])) != str(r)]
+            e["alarms"] = [x for x in e["alarms"] if akey(x) != r and (x.get("ma") or str(float(x["price"])) != str(r))]
         for a in add:
             e["alarms"] = [x for x in e["alarms"] if akey(x) != akey(a)] + [a]
-        e["alarms"].sort(key=lambda x: -x["price"])
+        e["alarms"].sort(key=lambda x: -(x.get("price") or 0))     # those on averages last
         save_cfg(c)
         write_mine(sym, e)       # the page reads it every 2 s: an edit must not wait for the next poll
     if not e.get("tracking"):
@@ -1420,7 +1575,7 @@ def cmd_alarm(a):
         sys.exit(str(ex))
     e = {"alarms": alarms}
     for x in e["alarms"]:
-        print(f"  {sym} {x['op']} {x['price']:g}  says \"{x['say']}\"")
+        print(f"  {sym} {x['op']} {ma_words(x) if x.get('ma') else format(x['price'], 'g')}  says \"{x['say']}\"")
     if not e["alarms"]:
         print(f"  {sym}: no alarms")
 

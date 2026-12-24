@@ -87,6 +87,18 @@
                   cursor:pointer; font:inherit; font-size:12px; }
   #mShow button.on { color:var(--fg); border-color:#5a6273; background:#232833; }
   #mShow button:hover { color:var(--fg); }
+  #maBtn { color:var(--fg) !important; }
+  #volBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
+  #maList { display:none; gap:6px; flex-wrap:wrap; padding:0 22px 6px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #maList.some { display:flex; }
+  #maList .chip { color:var(--muted); } #maList .chip b { color:var(--fg); font-weight:600; }
+  #maList .chip .sw { width:14px; }
+  .chip .ed { font:inherit; color:inherit; } .chip .ed:hover { background:none; text-decoration:underline; }
+  #maList .chip .ed:hover { text-decoration:none; }
+  #maList .chip .bell { font-size:11px; filter:grayscale(1); opacity:.45; } #maList .chip .bell:hover { opacity:1; }
+  #maList .chip .bell.on { filter:none; opacity:1; }
+  #maList .chip .ed { display:inline-flex; gap:6px; align-items:center; font:inherit; color:inherit; padding:2px 0; }
+  #maList .chip .ed:hover { background:none; color:var(--fg); }
   #modalBg { position:fixed; inset:0; background:#0008; display:none; align-items:center; justify-content:center; z-index:10; }
   #modal { background:var(--panel); border:1px solid #333a47; border-radius:12px; padding:20px 22px; width:min(440px, 92vw);
            box-shadow:0 20px 60px #000a; }
@@ -143,11 +155,13 @@
     #state { font-size:11px; padding:2px 8px; }
     #ext, #range { font-size:12px; }
     #alarmList { flex-wrap:nowrap; overflow-x:auto; max-width:100%; font-size:12px; scrollbar-width:none; }
-    #alarmList .chip { flex:none; }
+    #alarmList .chip, #maList .chip { flex:none; }
+    #maList { flex-wrap:nowrap; overflow-x:auto; padding:4px 12px; scrollbar-width:none; }
+    #maBtn { position:sticky; right:0; box-shadow:-8px 0 8px var(--bg); }      /* in sight however far the ranges scroll */
     #mShow button { padding:4px 10px; }
     #ranges { margin:4px 0 0; width:100%; overflow-x:auto; scrollbar-width:none; }
     #ranges button { flex:none; padding:7px 12px !important; }
-    #links::-webkit-scrollbar, #alarmList::-webkit-scrollbar, #ranges::-webkit-scrollbar { display:none; }
+    #links::-webkit-scrollbar, #alarmList::-webkit-scrollbar, #ranges::-webkit-scrollbar, #maList::-webkit-scrollbar { display:none; }
     #wrap { margin:0 2px; min-height:0; }
     #histnote { font-size:11px; gap:6px; padding-left:8px; max-width:100%; }
     #histnote .sec { display:none; }
@@ -156,7 +170,7 @@
     #modalBg { align-items:flex-start; padding-top:12px; }   /* leaves room for the keyboard */
     #modal { padding:16px; }
     #addAlarm kbd { display:none; }
-    #alarmList .chip button { font-size:18px; padding:4px 8px; }
+    #alarmList .chip button, #maList .chip button { font-size:18px; padding:4px 8px; }
     #modal input, #modal select { font-size:16px; }      /* smaller makes iPhones zoom in */
     #find { top:12px; }
     #toast { width:max-content; max-width:92vw; }
@@ -184,9 +198,12 @@
   <button id="addAlarm" title="add an alarm: click a price on the chart (key a)">+ alarm <kbd>a</kbd></button>
   <span id="mShow" title="what markers show, on every chart"></span>
   <div id="ranges"><span id="rangeBtns" style="display:contents"></span>
+    <button id="volBtn" title="show / hide the wave of the volume behind the price (v)">Vol</button>
+    <button id="maBtn" title="add a moving average line (m)">MA</button>
     <button id="jumpBtn" title="jump to a date (d)">📅</button>
     <button id="rangeCfg" title="customize the ranges and how much history is kept">⚙</button></div>
 </header>
+<div id="maList"></div>
 <div id="wrap"><canvas id="c"></canvas><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
@@ -276,7 +293,7 @@ window.onFeed = d => {
   if (!H || H.version !== d.histVersion) load(`hist-${SYM}.js`);
   const last = d.points.length ? d.points[d.points.length - 1][1] : null;
   Q[SYM] = {symbol: SYM, price: last, prevClose: d.prevClose, state: d.state, every: d.every, updated: d.updated,
-            alarmHit: last != null && d.alarms.some(a => a.op === '>=' ? last >= a.price : last <= a.price)};
+            alarmHit: last != null && d.alarms.some(a => alarmCrossed(a, last))};
   navRender(); render();
 };
 window.onHist = h => { if (h.symbol === SYM) { H = h; draw(); } };
@@ -424,7 +441,8 @@ function buildRanges() {
   const box = $('ranges'), on = $('rangeBtns').querySelector('.on');     // on a phone the row scrolls: keep the chosen one in sight
   if (on && box.scrollWidth > box.clientWidth) {
     const b = box.getBoundingClientRect(), o = on.getBoundingClientRect();
-    if (o.left < b.left || o.right > b.right) box.scrollLeft += (o.left + o.right - b.left - b.right) / 2;
+    const right = b.right - (PHONE ? $('maBtn').offsetWidth + 8 : 0);          // the MA button stays over the right end
+    if (o.left < b.left || o.right > right) box.scrollLeft += (o.left + o.right - b.left - right) / 2;
   }
 }
 function setRange(l) {
@@ -677,7 +695,9 @@ document.addEventListener('keydown', e => {
     return pan(dir * r.minutes * 60000 / 10);                   // a tenth of the range
   }
   if (e.key === '?') { showHelp(); return; }
+  if (e.key === 'm') { e.preventDefault(); openMA(); return; }
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
+  if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
   if (e.key === 'e') {
     showExt = !showExt; localStorage.setItem('stockwatch.ext', showExt ? 'on' : 'off');
     toast(showExt ? 'Showing pre-market and after hours (shaded).' : 'Showing regular hours only.');
@@ -909,7 +929,7 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', 
 const priceAt = py => { const v = SC.hi - (py - SC.T) / SC.ph * (SC.hi - SC.lo);
                         const step = SC.hi - SC.lo > 20 ? 0.25 : SC.hi - SC.lo > 4 ? 0.05 : 0.01;
                         return Math.round(v / step) * step; };
-const alarmNear = py => D && SC && D.alarms.find(a => Math.abs(SC.T + (SC.hi - a.price) / (SC.hi - SC.lo) * SC.ph - py) < 6);
+const alarmNear = py => D && SC && D.alarms.find(a => !a.ma && Math.abs(SC.T + (SC.hi - a.price) / (SC.hi - SC.lo) * SC.ph - py) < 6);
 const lastPrice = () => D && D.points.length ? D.points[D.points.length - 1][1] : null;
 window.API = undefined;
 function loadApi() { load('api.js'); }
@@ -949,6 +969,52 @@ function modal(html, onOk) {
   $('modal').querySelector('input')?.select();
 }
 
+// An alarm on a moving average, {op, ma: {type, n, bar}, off, say}, belongs to one stock; off is the % from the
+// average. The tracker checks it; its price moves with the average, so it is worked out here for showing.
+const alarmKey = a => a.ma ? `${a.op}${maKey(a.ma)}/${a.off}` : `${a.op}${a.price}`;
+const alarmPrice = a => { if (!a.ma) return a.price;
+                          const {vals} = maValues(a.ma); return vals.length ? vals[vals.length - 1] * (1 + a.off / 100) : NaN; };
+const alarmCrossed = (a, p) => { const v = alarmPrice(a); return a.op === '>=' ? p >= v : p <= v; };
+const alarmLevel = a => a.ma ? `${maName(a.ma)}${a.off ? ' ' + bandName(a.off) : ''}` : fmt(a.price);
+const alarmBody = a => a.ma ? {op: a.op, ma: a.ma, off: a.off, say: a.say} : {op: a.op, price: a.price, say: a.say};
+const fmtOr = v => Number.isNaN(v) ? 'not enough bars yet' : fmt(v);
+function openMAAlarm(l, edit) {      // l: the average; edit: the alarm to change
+  const now = lastPrice(), ma = {type: l.type, n: l.n, bar: l.bar};
+  const line = maLines.find(x => maKey(x) === maKey(l)) || {};
+  const offs = [...new Set([0, ...(line.bands || []), ...(edit ? [edit.off] : [])])].sort((a, b) => b - a);
+  const at = off => alarmPrice({ma, off});
+  const unit = {'1d': 'day', '1h': 'hour', '5m': 'times 5 minute', '1m': 'minute'}[l.bar];
+  const words = (op, off) => `${SYM} ${op === '>=' ? 'rose' : 'fell'} to ${off ? `${Math.abs(off)}% ${off < 0 ? 'below' : 'above'} ` : ''}its ${l.n} ${unit} average`;
+  const op0 = edit ? edit.op : now < at(0) && !(line.bands || []).some(b => b < 0) ? '>=' : '<=';
+  const off0 = edit ? edit.off : op0 === '<=' && now < at(0) ? offs.find(o => at(o) < now) ?? 0 : 0;
+  modal(`<h3><span class="sw" style="background:${line.color || '#8a90a0'}"></span>${edit ? 'Edit alarm' : 'New alarm'} · ${SYM} · ${maName(l)}</h3>
+    <label for="aOp">When ${SYM} (now ${fmt(now)})</label>
+    <div class="row"><select id="aOp"><option value=">=" ${op0 === '>=' ? 'selected' : ''}>rises to</option>
+      <option value="<=" ${op0 === '<=' ? 'selected' : ''}>falls to</option></select>
+      <select id="aOff" aria-label="which line" style="flex:1">${offs.map(o => `<option value="${o}" ${o === off0 ? 'selected' : ''}>${o ? bandName(o) : 'the average'} · ${fmtOr(at(o))}</option>`).join('')}</select></div>
+    <label for="aSay">Say out loud</label>
+    <input id="aSay" maxlength="100" value="${esc(edit ? edit.say : words(op0, off0))}">
+    <div class="hint" id="aHint"></div>
+    <div class="err"></div>
+    <div class="btns"><button data-cancel>Cancel</button><button class="primary" data-ok>${edit ? 'Save' : 'Set alarm'}</button></div>`,
+    async () => {
+      const op = $('aOp').value, off = Number($('aOff').value), a = {op, ma, off, say: $('aSay').value.trim() || words(op, off)};
+      await api('/alarm', a);
+      if (edit && alarmKey(edit) !== alarmKey(a)) await api('/alarm/remove', alarmBody(edit));
+      toast(`Alarm set on ${SYM}: ${op === '>=' ? '≥' : '≤'} ${alarmLevel(a)}`);
+    });
+  let touched = edit && edit.say !== words(edit.op, edit.off);
+  const sync = () => {
+    const op = $('aOp').value, off = Number($('aOff').value);
+    if (!touched) $('aSay').value = words(op, off);
+    $('aHint').textContent = `Only for ${SYM} · the level moves with the average` + (alarmCrossed({op, ma, off}, now)
+      ? ` · the price is already ${op === '>=' ? 'above' : 'below'} it, so it goes off the next time` : '');
+  };
+  $('aSay').oninput = () => touched = true;
+  $('aOp').onchange = $('aOff').onchange = sync;
+  sync(); $('aSay').focus(); $('aSay').select();
+}
+
 function openAdd(price) {
   const up = price >= (lastPrice() ?? price), c = acol(D.alarms.length);
   const words = op => `${SYM} ${op === '>=' ? 'reached' : 'dropped below'} ${+price.toFixed(2)}`;
@@ -985,8 +1051,8 @@ function confirmRemove(a) {
 }
 
 async function removeAlarm(a) {
-  await api('/alarm/remove', {op: a.op, price: a.price});
-  toast(`Removed ${a.op === '>=' ? '≥' : '≤'} ${fmt(a.price)}`, 'Undo', () => api('/alarm', {op: a.op, price: a.price, say: a.say}));
+  await api('/alarm/remove', alarmBody(a));
+  toast(`Removed ${a.op === '>=' ? '≥' : '≤'} ${alarmLevel(a)}`, 'Undo', () => api('/alarm', alarmBody(a)));
 }
 
 async function api(path, body) {
@@ -997,7 +1063,7 @@ async function api(path, body) {
   } catch (e) { loadApi(); throw new Error('Can’t reach the tracker. Is it running? (stock status)'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { loadApi(); throw new Error(j.error || `error ${r.status}`); }
-  if (j.alarms) D.alarms = j.alarms.map(a => ({...a, hits: (D.alarms.find(x => x.op === a.op && x.price === a.price) || {}).hits || []}));
+  if (j.alarms) D.alarms = j.alarms.map(a => ({...a, hits: (D.alarms.find(x => alarmKey(x) === alarmKey(a)) || {}).hits || []}));
   if (j.alarms) MINE[SYM] = {...mineOf(SYM), alarms: D.alarms};
   if (j.markers) MINE[SYM] = {...mineOf(SYM), markers: j.markers};
   render();
@@ -1066,6 +1132,8 @@ function showHelp() {
     <tr><td>drag the price axis</td><td>up stretches the prices, down squeezes them · double-click the axis: automatic again</td></tr>
     <tr><td>${k('d')} or 📅</td><td>jump to a date (and a time, on ranges shorter than a day)</td></tr>
     <tr><td>${k('a')}</td><td>add-alarm mode on / off: click a price to set an alarm, click an alarm line to remove it</td></tr>
+    <tr><td>${k('m')} or MA</td><td>add a moving average line: how many bars, the bar size, simple or exponential; dashed lines a set % below or above it (e.g. −20 and −35); click its label to edit it, 🔔 sets an alarm on it for this stock, × removes it</td></tr>
+    <tr><td>${k('v')} or Vol</td><td>show / hide the wave of the volume behind the price: the higher, the more shares traded per minute</td></tr>
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
     <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection</td></tr>
     <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
@@ -1140,22 +1208,22 @@ function render() {
   $('range').title = off ? `Yahoo disagrees with itself: its quick quote says the previous close was ${fmt(qp)}, ` +
     `its daily data and the minute prices say ${fmt(D.prevClose)}. This page uses ${fmt(D.prevClose)}.` : '';
   if (off) $('range').textContent += ` ⚠ (quote says ${fmt(qp)})`;
-  const sig = JSON.stringify(D.alarms.map(a => [a.op, a.price, a.say]));
+  const sig = JSON.stringify(D.alarms.map(a => [alarmKey(a), a.say]));
   if (sig !== alarmSig) {                       // rebuild only on change, so the × buttons stay clickable
     alarmSig = sig;
     $('alarmList').innerHTML = !D.alarms.length ? 'no alarms' : D.alarms.map((a, i) =>
       `<span class="chip" title="says “${esc(a.say)}”"><span class="sw" style="background:${acol(i)}"></span>
-       <b style="color:${acol(i)}">${a.op === '>=' ? '≥' : '≤'} ${fmt(a.price)}</b> ${esc(a.say)}
-       <button data-key="${a.op}${a.price}" title="remove this alarm">×</button></span>`).join('');
+       <b style="color:${acol(i)}">${a.op === '>=' ? '≥' : '≤'} ${alarmLevel(a)}</b> ${a.ma ? `<button class="ed" data-edit="${esc(alarmKey(a))}" title="edit this alarm">${esc(a.say)}</button>` : esc(a.say)}
+       <button data-key="${esc(alarmKey(a))}" title="remove this alarm">×</button></span>`).join('');
     $('alarmList').querySelectorAll('button').forEach(b => b.onclick = () => {
-      const a = D.alarms.find(x => `${x.op}${x.price}` === b.dataset.key);
-      if (a) removeAlarm(a);
+      const a = D.alarms.find(x => alarmKey(x) === (b.dataset.key || b.dataset.edit));
+      if (a) b.dataset.key ? removeAlarm(a).catch(e => toast(esc(e.message))) : openMAAlarm(a.ma, a);
     });
   }
   $('upd').textContent = `session ${D.session} · updated ${hhmm(D.updated, true)} · ${D.points.length} prices today`;
   $('stale').textContent = D.error ? `fetch error: ${D.error}` : '';
   // banner: the most extreme level currently crossed (only while live)
-  const crossed = st.k !== 'live' ? [] : D.alarms.map((a, i) => ({...a, i}))
+  const crossed = st.k !== 'live' ? [] : D.alarms.map((a, i) => ({...a, price: alarmPrice(a), i}))
     .filter(a => a.op === '>=' ? last >= a.price : last <= a.price)
     .sort((a, b) => Math.abs(b.price - D.prevClose) - Math.abs(a.price - D.prevClose));
   const hit = crossed.length > 0;
@@ -1164,6 +1232,242 @@ function render() {
   if (hit && !beeped) { beep(); beeped = true; }
   if (!hit) beeped = false;
   draw();
+}
+
+// ---------------------------------------------------------------- moving averages
+// lines [{n, bar, type, color, bands}] (bands: dashed lines that many % off the average, e.g. [-20, -35]), the same on every chart, kept in the browser
+const MA_BARS = {'1m': ['1m', 60000], '5m': ['5m', 300000], '1h': ['1h', 3600000], '1d': ['1 day', 0]};
+const MA_COLORS = ['#4cc9f0', '#f1f5f9', '#e879f9', '#a3e635', '#8d99ff', '#d4a373', '#ffb3c1', '#fff3a3'];   // none of the alarms' colours
+const bandOk = b => Number.isFinite(b) && b && b > -100 && b <= 500;
+const bandName = b => `${b < 0 ? '−' : '+'}${Math.abs(b)}%`;
+function parseBands(text) {      // "-20, -35": a number without a sign is below the average
+  const out = text.replace(/[−–]/g, '-').replace(/%/g, ' ').split(/[\s,;]+/).filter(Boolean)
+    .map(w => /^[+-]/.test(w) ? Number(w) : -Number(w));
+  if (!out.every(bandOk)) throw new Error('Dashed lines: enter percentages such as -20, -35 (below) or +20 (above).');
+  if (new Set(out).size > 6) throw new Error('At most 6 dashed lines for each average.');
+  return [...new Set(out)].sort((a, b) => b - a);
+}
+const maOk = l => l && Number.isInteger(l.n) && l.n >= 2 && l.n <= 1000 && MA_BARS[l.bar] && (l.type === 'SMA' || l.type === 'EMA')
+                  && /^#[0-9a-f]{6}$/i.test(l.color) && (l.bands === undefined || Array.isArray(l.bands) && l.bands.every(bandOk));
+let maLines = (() => { try { return JSON.parse(localStorage.getItem('stockwatch.ma') || '[]').filter(maOk); } catch { return []; } })();
+const maKey = l => `${l.type}-${l.n}-${l.bar}`, maName = l => `${l.type} ${l.n} · ${MA_BARS[l.bar][0]}`;
+function maSave() { localStorage.setItem('stockwatch.ma', JSON.stringify(maLines)); draw(); }
+
+// Days far back are stored hourly or every 5 minutes: they can't give 1-minute bars.
+// Milliseconds between a day's prices (the median, in regular hours), by the time that day opens.
+let maGaps = {pts: null, m: null};
+function dayGaps(a) {
+  if (maGaps.pts === a) return maGaps.m;
+  const g = new Map();
+  for (let i = 1; i < a.length; i++) {
+    const w = regWin(a[i][0]);
+    if (a[i - 1][0] < w[0] || a[i][0] >= w[1]) continue;
+    if (!g.has(w[0])) g.set(w[0], []);
+    g.get(w[0]).push(a[i][0] - a[i - 1][0]);
+  }
+  for (const [k, v] of g) g.set(k, v.sort((x, y) => x - y)[v.length >> 1]);
+  maGaps = {pts: a, m: g};
+  return g;
+}
+// One value per price of a = allPoints(): the average as it stood at that moment, over the n - 1 bars closed
+// before it and the bar being made (whose close is the price so far). NaN while there aren't n bars yet.
+// Bars start at the open, as brokers draw them; day bars are the regular session's, ending at the official close.
+function maCompute(l, a) {
+  const n = l.n, ms = MA_BARS[l.bar][1], day = !ms, k = 2 / (n + 1), ema = l.type === 'EMA', vals = new Float64Array(a.length);
+  const ends = new Uint8Array(a.length);    // 1 on the last price of each closed bar
+  let c = [], sum = 0, e = null;           // closed bars, the sum of the last n - 1, the exponential average of them all
+  const close = v => {
+    if (e != null) e += k * (v - e);
+    else if (c.length === n - 1) e = (sum + v) / n;      // it starts as the simple average of the first n
+    c.push(v); sum += v;
+    if (c.length >= n) sum -= c[c.length - n];
+  };
+  const making = p => c.length < n - 1 ? NaN : ema && e != null ? e + k * (p - e) : (sum + p) / n;
+  const closed = () => c.length < n ? NaN : ema ? e : (sum + c[c.length - n]) / n;
+  if (day && a.length) {                   // official closes from before the first stored price
+    const first = nyDay(a[0][0]), dl = D.daily || {};
+    Object.keys(dl).filter(d => d < first).sort().forEach(d => close(dl[d][1]));
+  }
+  const gaps = ms ? dayGaps(a) : null;
+  let bar = null, lastP = null, lastI = 0, dayAt = null, w = null, kind = null, official = null, coarse = false;
+  for (let i = 0; i < a.length; i++) {
+    const [t, p] = a[i];
+    if (!w || t < w[0] || t >= w[1]) { w = regWin(t); kind = extKind(t); } else kind = null;
+    if (w[0] !== dayAt) {
+      if (day && bar != null) { close(official ?? lastP); ends[lastI] = 1; bar = null; }
+      dayAt = w[0];
+      if (day) official = sessionOC(nyDay(w[0])).close;
+      else coarse = (gaps.get(w[0]) || 0) > ms * 1.5;
+    }
+    if (coarse) { c = []; sum = 0; e = null; bar = null; vals[i] = NaN; continue; }
+    if (day) {
+      if (!kind) { bar = dayAt; lastP = p; lastI = i; }
+      vals[i] = bar == null ? closed() : making(kind ? official ?? lastP : p);
+      continue;
+    }
+    const from = kind === 'pre' ? w[0] - 5.5 * 3600000 : kind === 'post' ? w[1] : w[0];
+    const b = from + Math.floor((t - from) / ms) * ms;
+    if (bar != null && b !== bar) { close(lastP); ends[lastI] = 1; }
+    bar = b; lastP = p; lastI = i;
+    vals[i] = making(p);
+  }
+  return {vals, ends, bars: c.length + (bar != null ? 1 : 0)};
+}
+const maCache = new Map();
+function maValues(l) {
+  const a = allPoints(), oc = a.length ? sessionOC(nyDay(a[a.length - 1][0])).close : null;
+  let v = maCache.get(maKey(l));
+  if (!v || v.a !== a || v.oc !== oc) { v = {a, oc, ...maCompute(l, a)}; maCache.set(maKey(l), v); }
+  return v;
+}
+let maSig = null;
+function renderMA() {          // the labels under the header; rebuilt only when the lines change, so × is never swapped mid-click
+  const box = $('maList'), sig = JSON.stringify(maLines);
+  if (sig !== maSig) {
+    maSig = sig;
+    box.classList.toggle('some', maLines.length > 0);
+    box.innerHTML = maLines.map(l => `<span class="chip"><button class="ed" data-e="${maKey(l)}" title="edit this line"><span class="sw" style="background:${l.color}"></span>${maName(l)} <b></b><span class="bd"></span></button>` +
+      `<button class="bell" data-a="${maKey(l)}" aria-label="Alarm on ${maName(l)}">🔔</button>` +
+      `<button data-k="${maKey(l)}" title="remove this line" aria-label="Remove ${maName(l)}">×</button></span>`).join('');
+  }
+  maLines.forEach((l, i) => {
+    const {vals, bars} = maValues(l), v = vals.length ? vals[vals.length - 1] : NaN, el = box.children[i].querySelector('b');
+    const text = Number.isNaN(v) ? `needs ${l.n} bars, ${bars} stored` : fmt(v);
+    if (el.textContent !== text) el.textContent = text;
+    const bd = box.children[i].querySelector('.bd'), bt = Number.isNaN(v) ? '' : (l.bands || []).map(b => `${bandName(b)} ${fmt(v * (1 + b / 100))}`).join(' · ');
+    if (bd.textContent !== bt) bd.textContent = bt;
+    const bell = box.children[i].querySelector('.bell'), on = D.alarms.some(a => a.ma && maKey(a.ma) === maKey(l));
+    bell.classList.toggle('on', on);
+    bell.title = `${on ? 'has an alarm' : 'no alarm'} on ${SYM} · click to add one`;
+  });
+}
+$('maList').onclick = e => {
+  const ed = e.target.closest('button[data-e]');
+  if (ed) { openMA(maLines.find(l => maKey(l) === ed.dataset.e)); return; }
+  const bell = e.target.closest('button[data-a]');
+  if (bell) { openMAAlarm(maLines.find(l => maKey(l) === bell.dataset.a)); return; }
+  const b = e.target.closest('button[data-k]'); if (!b) return;
+  if (D && D.alarms.some(a => a.ma && maKey(a.ma) === b.dataset.k)) toast(`Line removed. Its alarm on ${SYM} stays on: remove it from the alarms above.`);
+  maLines = maLines.filter(l => maKey(l) !== b.dataset.k); maCache.delete(b.dataset.k); maSave();
+};
+$('maBtn').onclick = () => openMA();
+
+// ---------------------------------------------------------------- the wave of the volume
+let showVol = localStorage.getItem('stockwatch.vol') === 'on';
+function setVol(on) {
+  showVol = on; localStorage.setItem('stockwatch.vol', on ? 'on' : 'off');
+  $('volBtn').classList.toggle('on', on); $('volBtn').setAttribute('aria-pressed', on);
+  draw();
+  if (on && D && !waveCache.w) toast(`No volume for the time shown${ALLDAY ? '' : ': Yahoo has none outside regular hours'}.`);
+}
+$('volBtn').onclick = () => setVol(!showVol);
+$('volBtn').classList.toggle('on', showVol); $('volBtn').setAttribute('aria-pressed', showVol);
+const VOL_COL = '#5f7cff', VOL_LINEAR = .7, VOL_TOP = .9;   // shares of the chart's height
+const fmtVol = v => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : v.toFixed(0);
+// [start, end, shares per minute] of each volume bar. Older days are stored in 5-minute or hourly bars,
+// so shares are only comparable as a rate.
+let vrCache = {src: null, rows: []};
+function volRates() {
+  const src = allVolumes();
+  if (vrCache.src === src) return vrCache.rows;
+  const rows = [];
+  for (let i = 0; i < src.length;) {
+    const w = regWin(src[i][0]);
+    let j = i + 1;
+    while (j < src.length && regWin(src[j][0])[0] === w[0]) j++;
+    const gaps = [];
+    for (let k = i + 1; k < j; k++) gaps.push(src[k][0] - src[k - 1][0]);
+    const g = gaps.sort((a, b) => a - b)[gaps.length >> 2] || 60000;       // the lower quarter: quiet minutes can be missing
+    const bar = g < 300000 ? 60000 : g < 1800000 ? 300000 : 3600000;
+    for (; i < j; i++) {
+      const t = src[i][0];
+      let e = t + bar;
+      if (t < w[1] && e > w[1]) e = w[1];                                  // the last hour ends at the close
+      if (t >= w[1]) e = t + 60000;                                        // the closing auction
+      if (i + 1 < j && src[i + 1][0] < e) e = src[i + 1][0];
+      rows.push([t, e, src[i][2] / Math.max(1, (e - t) / 60000)]);
+    }
+  }
+  vrCache = {src, rows};
+  return rows;
+}
+const volAt = t => { const rows = volRates(), i = lastAtOrBefore(rows, t); return i >= 0 && t < rows[i][1] ? rows[i][2] : null; };
+let waveCache = {key: '', src: null, w: null};
+// Heights (0 to VOL_TOP) every few pixels of the view. Up to the level that 97% of the view stays under, height is
+// in proportion to volume; the opening and closing rush, up to 90 times a normal minute, is squeezed into what is left.
+function volWave(pts, multi, live, xOf, L, pw) {
+  const src = volRates(), n = pts.length, key = `${n}-${pts[0][0]}-${pts[n - 1][0]}-${multi}-${live}-${pw}-${showExt}`;
+  if (waveCache.key === key && waveCache.src === src) return waveCache.w;
+  const STEP = 3, K = Math.ceil(pw / STEP), v = new Float64Array(K), t0 = pts[0][0], t1 = pts[n - 1][0];
+  let end = src.length, xEnd = L + pw;
+  // live: the bar of the current minute is still growing, and nothing is known after it yet: the wave stops before it
+  if (live && end && t1 >= src[end - 1][0] && !extKind(t1)) { end--; xEnd = xOf(src[end][0]); }
+  const widths = [];
+  for (let i = Math.max(0, lastAtOrBefore(src, t0)); i < end && src[i][0] <= t1; i++) {
+    const [a, b, rate] = src[i];
+    if (b <= t0 || !showExt && extKind(a)) continue;
+    const xa = xOf(Math.max(a, t0)) - L, xb = Math.min(pw, Math.max(xOf(Math.min(b, t1)) - L, xa + (multi ? pw / n : 0)));
+    widths.push(xb - xa);
+    for (let k = Math.max(0, Math.floor(xa / STEP)); k < K && k * STEP < xb; k++)
+      v[k] += rate * Math.max(0, Math.min(xb, (k + 1) * STEP) - Math.max(xa, k * STEP)) / STEP;
+  }
+  const last = Math.max(0, Math.min(K, Math.ceil((xEnd - L) / STEP)));
+  // where volume is known: regular hours of the days that have it stored. Elsewhere there is no wave, rather than a zero.
+  const days = new Set(src.map(q => regWin(q[0])[0])), known = new Uint8Array(last);
+  for (let k = 0; k < last; k++) {
+    const f = Math.min(1, (k + .5) * STEP / pw), t = multi ? pts[Math.round(f * (n - 1))][0] : t0 + f * (t1 - t0), w = regWin(t);
+    known[k] = t >= w[0] && t < w[1] + 60000 && days.has(w[0]) ? 1 : 0;
+  }
+  const mid = widths.sort((a, b) => a - b)[widths.length >> 1] || 0;
+  const sd = Math.max(2, Math.min(40, mid / STEP * .35)), m = Math.ceil(sd * 2.5), out = new Float64Array(last);
+  for (let k = 0; k < last; k++) {         // smoothed into a wave
+    let sum = 0, ws = 0;
+    for (let q = Math.max(0, k - m); q <= Math.min(last - 1, k + m); q++) if (known[q]) { const g = Math.exp(-((q - k) ** 2) / (2 * sd * sd)); sum += v[q] * g; ws += g; }
+    out[k] = known[k] ? sum / ws : NaN;
+  }
+  const some = out.filter(q => q > 0).sort(), ref = some[Math.floor((some.length - 1) * .97)];
+  const w = ref ? {step: STEP, h: out.map(q => Number.isNaN(q) ? q : q <= ref ? VOL_LINEAR * q / ref
+                                             : VOL_LINEAR + (VOL_TOP - VOL_LINEAR) * (1 - Math.exp((1 - q / ref) / 2)))} : null;
+  waveCache = {key, src, w};
+  return w;
+}
+function openMA(edit) {          // edit: the line to change; without it, new ones
+  const last = edit || maLines[maLines.length - 1] || {bar: '1d', type: 'SMA'};
+  const bands = last.bands || (edit ? [] : [-20, -35]);
+  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  modal(`<h3>${edit ? `<span class="sw" style="background:${edit.color}"></span>Edit ${maName(edit)}` : 'Add a moving average'}</h3>
+    <label for="maN">Number of bars</label>
+    <input id="maN" inputmode="numeric" autocomplete="off" placeholder="${edit ? 'e.g. 20' : 'e.g. 20, 50, 200'}" value="${edit ? edit.n : ''}">
+    <div class="row"><div style="flex:1"><label for="maBar">Bar size</label>
+      <select id="maBar" style="width:100%">${Object.entries(MA_BARS).map(([k, [name]]) => opt(k, name, last.bar)).join('')}</select></div>
+      <div style="flex:1.4"><label for="maType">Type</label>
+      <select id="maType" style="width:100%">${opt('SMA', 'Simple (SMA)', last.type)}${opt('EMA', 'Exponential (EMA)', last.type)}</select></div></div>
+    <label for="maBands">Dashed lines, % from the average</label>
+    <input id="maBands" autocomplete="off" placeholder="e.g. -20, -35 · empty for none" value="${bands.map(b => (b > 0 ? '+' : '') + b).join(', ')}">
+    <div class="hint">-20 or 20 is below the average, +20 above${edit ? '' : ' · several averages at once: 20, 50, 200'} · shown on every stock</div>
+    <div class="err"></div>
+    <div class="btns"><button data-cancel>Cancel</button><button class="primary" data-ok>${edit ? 'Save' : 'Add'}</button></div>`,
+    async () => {
+      const ns = $('maN').value.split(/[\s,;]+/).filter(Boolean).map(Number);
+      if (!ns.length || ns.some(n => !Number.isInteger(n) || n < 2 || n > 1000)) throw new Error('Enter a whole number from 2 to 1000.');
+      const bar = $('maBar').value, type = $('maType').value, next = [...maLines], bands = parseBands($('maBands').value);
+      if (edit) {
+        if (ns.length > 1) throw new Error('Enter one number of bars.');
+        const l = {...edit, n: ns[0], bar, type, bands}, i = next.findIndex(o => maKey(o) === maKey(edit));
+        if (next.some((o, k) => k !== i && maKey(o) === maKey(l))) throw new Error('That line is already on the chart.');
+        if (i < 0) throw new Error('That line was removed.');
+        if (maKey(l) !== maKey(edit)) maCache.delete(maKey(edit));
+        next[i] = l; maLines = next; maSave();
+        return;
+      }
+      for (const n of ns) {
+        if (next.some(l => maKey(l) === maKey({n, bar, type}))) continue;
+        if (next.length >= MA_COLORS.length) throw new Error(`At most ${MA_COLORS.length} lines: remove one first.`);
+        next.push({n, bar, type, color: MA_COLORS.find(c => !next.some(l => l.color === c)), bands});
+      }
+      if (next.length === maLines.length) throw new Error('That line is already on the chart.');
+      maLines = next; maSave();
+    });
 }
 
 // ---------------------------------------------------------------- chart
@@ -1276,6 +1580,7 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, Hh);
   if (!D) return;
+  renderMA();
 
   const {pts, vx, multi, r, live: atLive, today} = series();
   histNote(atLive, pts, multi);
@@ -1285,7 +1590,7 @@ function draw() {
 
   let lo = Infinity, hi = -Infinity;
   for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
-  for (const a of D.alarms) {      // keep alarm lines in view when they're reasonably close
+  for (const a of D.alarms) if (!a.ma) {      // keep alarm lines in view when they're reasonably close
     if (a.price > hi && a.price - hi < (hi - lo) * 0.6 + 3) hi = a.price;
     if (a.price < lo && lo - a.price < (hi - lo) * 0.6 + 3) lo = a.price;
   }
@@ -1295,6 +1600,26 @@ function draw() {
       if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000) continue;
       if (m.price > hi && m.price - hi < span * 0.6 + 3) hi = m.price;
       if (m.price < lo && lo - m.price < span * 0.6 + 3) lo = m.price;
+    }
+  }
+  const mas = maLines.map(l => {   // each average at the points shown; in view too when reasonably close
+    const {vals, ends, a} = maValues(l), v = new Float64Array(n);
+    const every = l.bar === '1d' && !multi;     // within a day a day bar has no closes to join: the value at every price
+    let j = lastAtOrBefore(a, pts[0][0]), mlo = Infinity, mhi = -Infinity;
+    for (let i = 0; i < n; i++) {
+      while (j < a.length - 1 && a[j + 1][0] <= pts[i][0]) j++;
+      // otherwise the line joins the values at the bars' closes (and at both ends of the view)
+      v[i] = every || ends[j] || !i || i === n - 1 || Number.isNaN(vals[j]) ? vals[j] : Infinity;
+      if (v[i] === Infinity) continue;
+      if (v[i] < mlo) mlo = v[i]; if (v[i] > mhi) mhi = v[i];
+    }
+    return {l, v, mlo, mhi, at: t => vals[lastAtOrBefore(a, t)]};
+  });
+  {
+    const span = hi - lo, lo0 = lo, hi0 = hi;
+    for (const {l, mlo, mhi} of mas) for (const f of [1, ...(l.bands || []).map(b => 1 + b / 100)]) {
+      if (mlo * f < lo && lo0 - mlo * f < span * 0.6) lo = mlo * f;
+      if (mhi * f > hi && mhi * f - hi0 < span * 0.6) hi = mhi * f;
     }
   }
   if (today && D.prevClose) { lo = Math.min(lo, D.prevClose); hi = Math.max(hi, D.prevClose); }
@@ -1419,7 +1744,7 @@ function draw() {
   if (today && D.prevClose) hline(D.prevClose, '#8a90a0', `prev close ${fmt(D.prevClose)}`, [4, 4]);
   if (oc && oc.open != null) hline(oc.open, '#7aa2c8', `open ${fmt(oc.open)}`, [2, 3]);
   if (oc && oc.close != null) hline(oc.close, '#d7c48a', `close ${fmt(oc.close)}`, [2, 3]);
-  D.alarms.forEach((a, i) => hline(a.price, acol(i), `${a.op === '>=' ? '≥' : '≤'} ${fmt(a.price)}  “${a.say}”`, [8, 5]));
+  D.alarms.forEach((a, i) => a.ma || hline(a.price, acol(i), `${a.op === '>=' ? '≥' : '≤'} ${fmt(a.price)}  “${a.say}”`, [8, 5]));
 
   const last = pts[n - 1][1], ref = !multi && atLive && D.prevClose ? D.prevClose : pts[0][1];
   const live = stateOf(SYM).k === 'live';
@@ -1427,10 +1752,59 @@ function draw() {
   const grad = ctx.createLinearGradient(0, T, 0, T + ph);
   grad.addColorStop(0, col + '40'); grad.addColorStop(1, col + '00');
   ctx.save(); ctx.beginPath(); ctx.rect(L, T - 4, pw + 4, ph + 8); ctx.clip();   // stretched prices stay inside the chart
+  const wave = showVol && volWave(pts, multi, atLive && live, t => multi ? xi(Math.min(n - 1, Math.max(0, lastAtOrBefore(pts, t - 1) + 1))) : x(t), L, pw);
+  if (wave) {                      // behind the price; its height is a share of the chart's, whatever the price scale
+    const X = k => Math.min(L + pw, L + (k + .5) * wave.step), Y = k => T + ph * (1 - wave.h[k]);
+    ctx.fillStyle = VOL_COL + '38'; ctx.strokeStyle = VOL_COL + 'c0'; ctx.lineWidth = 1.2; ctx.lineJoin = 'round';
+    for (let k = 0; k < wave.h.length; k++) {
+      if (Number.isNaN(wave.h[k])) continue;
+      const k0 = k;                // a stretch with volume: k0 to k
+      while (k + 1 < wave.h.length && !Number.isNaN(wave.h[k + 1])) k++;
+      const top = () => { ctx.beginPath(); for (let q = k0; q <= k; q++) q > k0 ? ctx.lineTo(X(q), Y(q)) : ctx.moveTo(X(q), Y(q)); };
+      top(); ctx.lineTo(X(k), T + ph); ctx.lineTo(X(k0), T + ph); ctx.closePath(); ctx.fill();
+      top(); ctx.stroke();
+    }
+  }
   const path = () => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(xi(i), y(p[1])) : ctx.moveTo(xi(i), y(p[1]))); };
   path(); ctx.lineTo(xi(n - 1), T + ph); ctx.lineTo(xi(0), T + ph); ctx.closePath();
   ctx.fillStyle = grad; ctx.fill();
   path(); ctx.strokeStyle = col; ctx.lineWidth = multi ? 1.2 : 1.6; ctx.lineJoin = 'round'; ctx.stroke();
+  for (const {l, v} of mas) {
+    const segs = [];             // [x, average] of each unbroken stretch
+    let seg = null;
+    for (let i = 0; i < n; i++) {
+      if (v[i] === Infinity) continue;
+      if (Number.isNaN(v[i])) { seg = null; continue; }
+      const X = xi(i);
+      if (seg && X - seg[seg.length - 1][0] < .5 && i < n - 1) continue;       // more prices than pixels
+      if (!seg) segs.push(seg = []);
+      seg.push([X, v[i]]);
+    }
+    const trace = f => { ctx.beginPath(); for (const g of segs) g.forEach(([X, m], k) => k ? ctx.lineTo(X, y(m * f)) : ctx.moveTo(X, y(m * f))); };
+    const bands = l.bands || [], fs = bands.map(b => 1 + b / 100);
+    ctx.fillStyle = l.color + '1c';       // a faint band between two dashed lines on the same side
+    for (let k = 1; k < fs.length; k++) if (bands[k - 1] * bands[k] > 0) for (const g of segs) {
+      ctx.beginPath(); g.forEach(([X, m], q) => q ? ctx.lineTo(X, y(m * fs[k - 1])) : ctx.moveTo(X, y(m * fs[k - 1])));
+      for (let q = g.length - 1; q >= 0; q--) ctx.lineTo(g[q][0], y(g[q][1] * fs[k]));
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = l.color; ctx.lineWidth = 1.5;
+    trace(1); ctx.stroke();
+    ctx.setLineDash([7, 5]);
+    for (const f of fs) { trace(f); ctx.stroke(); }
+    ctx.setLineDash([]);
+    const end = segs.length ? segs[segs.length - 1].slice(-1)[0] : null;
+    ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillStyle = l.color;
+    if (end) bands.forEach((b, k) => ctx.fillText(bandName(b), end[0] - 4, y(end[1] * fs[k]) - 3));
+  }
+  D.alarms.forEach((a, i) => {     // alarms on averages: a short line at the right, where the level stands now
+    const v = a.ma && atLive ? alarmPrice(a) : NaN;
+    if (!(v >= lo && v <= hi)) return;
+    ctx.save(); ctx.strokeStyle = ctx.fillStyle = acol(i); ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(L + pw - 60, y(v)); ctx.lineTo(L + pw, y(v)); ctx.stroke();
+    ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+    ctx.fillText(`${a.op === '>=' ? '≥' : '≤'} “${a.say}”`, L + pw - 4, y(v) + 4); ctx.restore();
+  });
 
   D.alarms.forEach((a, i) => a.hits.forEach(([t, v]) => { if (t >= pts[0][0]) {
     ctx.fillStyle = acol(i); ctx.beginPath(); ctx.arc(multi ? xi(near(t)) : x(t), y(v), 5, 0, 7); ctx.fill(); } }));
@@ -1597,15 +1971,58 @@ function draw() {
     ctx.strokeStyle = '#555c6b'; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();
     ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill();
+    // how far the price is from each average at that moment: a dashed bracket from one to the other, in % of the average
+    const devs = mas.map(({l, at}) => ({l, m: at(best[0])})).filter(d => d.m > 0).map(({l, m}) => {
+      const pct = (best[1] / m - 1) * 100, my = y(m), ey = Math.max(T, Math.min(T + ph, my));
+      return {l, my, ey, text: `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(2)}%`, color: pct < 0 ? '#ff5c7a' : '#3ecf8e', ly: (py + ey) / 2};
+    });
+    let side = 1;
+    if (devs.length) {
+      const big = 'bold 18px system-ui, sans-serif', small = '11px system-ui, sans-serif', GAP = 14, LH = 36;
+      for (const d of devs) { ctx.font = big; d.w = ctx.measureText(d.text).width; ctx.font = small; d.w = Math.max(d.w, ctx.measureText(maName(d.l)).width); }
+      const lw = Math.max(...devs.map(d => d.w)) + 10, all = GAP * devs.length + 10 + lw;
+      if (px + all > L + pw && px - all >= L) side = -1;
+      const order = [...devs].sort((p, q) => p.ly - q.ly);      // labels one under the other, each near its bracket's middle
+      order.forEach((d, k) => { d.ly = Math.max(d.ly, k ? order[k - 1].ly + LH : T + LH / 2); });
+      for (let k = order.length - 1, max = T + ph - LH / 2; k >= 0; k--, max -= LH) order[k].ly = Math.min(order[k].ly, max);
+      ctx.save(); ctx.lineWidth = 2;
+      devs.forEach((d, k) => {
+        const bx = px + side * GAP * (k + 1);
+        ctx.strokeStyle = d.l.color; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;       // from the average to its bracket
+        if (d.my === d.ey) { ctx.beginPath(); ctx.moveTo(px, d.ey); ctx.lineTo(bx, d.ey); ctx.stroke(); }
+        ctx.strokeStyle = d.color; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(bx, py); ctx.lineTo(bx, d.ey); ctx.stroke();
+        ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(bx - 5, py); ctx.lineTo(bx + 5, py);
+        if (d.my === d.ey) { ctx.moveTo(bx - 5, d.ey); ctx.lineTo(bx + 5, d.ey); }
+        else { const b = d.my < d.ey ? 6 : -6; ctx.moveTo(bx - 5, d.ey + b); ctx.lineTo(bx, d.ey); ctx.lineTo(bx + 5, d.ey + b); }   // out of view: an arrow
+        ctx.stroke();
+      });
+      for (const d of devs) {
+        const lx = side > 0 ? px + GAP * devs.length + 10 : px - GAP * devs.length - 10 - lw;
+        ctx.fillStyle = '#0f1115d0'; ctx.beginPath(); ctx.roundRect(lx, d.ly - 17, d.w + 10, 34, 4); ctx.fill();
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.font = big; ctx.fillStyle = d.color; ctx.fillText(d.text, lx + 5, d.ly - 5);
+        ctx.font = small; ctx.fillStyle = d.l.color; ctx.fillText(maName(d.l), lx + 5, d.ly + 10);
+      }
+      ctx.restore();
+    }
     const w = multi ? new Date(best[0]).toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ' ' + hhmm(best[0])
                     : hhmm(best[0], true);
     let extra = '';
     if (multi) { const d = nyDay(best[0]), o = (D.daily || {})[d];
                  if (o) extra = `  ·  open ${fmt(o[0])}` + (sessionOC(d).close != null ? ` · close ${fmt(o[1])}` : ''); }
     const bk = extKind(best[0]);
-    tip.textContent = `${w}  ${fmt(best[1])}${bk ? '  · ' + EXT_NAME[bk] : ''}${extra}`;
+    const vol = showVol ? volAt(best[0]) : null;
+    tip.textContent = `${w}  ${fmt(best[1])}${vol != null ? `  · vol ${fmtVol(vol)}/min` : ''}${bk ? '  · ' + EXT_NAME[bk] : ''}${extra}`;
     tip.style.display = 'block';
-    tip.style.left = Math.max(0, Math.min(px + 12, W - Math.max(190, tip.offsetWidth + 4))) + 'px'; tip.style.top = Math.max(py - 34, 0) + 'px';
+    const tw = Math.max(190, tip.offsetWidth + 4);
+    let tl = Math.max(0, Math.min(px + 12, W - tw)), tt = py - 34;
+    if (devs.length) {             // on the side without the brackets; with no room there, where it covers no label
+      const free = side > 0 ? px - 12 - tip.offsetWidth : px + 12;
+      if (free >= 0 && free + tip.offsetWidth <= W) tl = free;
+      else tt = [py - 34, py + 12, T, T + ph - 30].find(t => t >= 0 && devs.every(d => t + 28 < d.ly - 17 || t > d.ly + 17)) ?? tt;
+    }
+    tip.style.left = tl + 'px'; tip.style.top = Math.max(0, Math.min(tt, Hh - tip.offsetHeight)) + 'px';
   }
 }
 </script>
