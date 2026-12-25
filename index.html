@@ -89,6 +89,7 @@
   #mShow button:hover { color:var(--fg); }
   #maBtn { color:var(--fg) !important; }
   #volBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
+  #edgeBtn.on { color:#e8d9a4 !important; border-color:#d7c48a !important; background:#d7c48a22 !important; }
   #maList { display:none; gap:6px; flex-wrap:wrap; padding:0 22px 6px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
   #maList.some { display:flex; }
   #maList .chip { color:var(--muted); } #maList .chip b { color:var(--fg); font-weight:600; }
@@ -199,6 +200,7 @@
   <span id="mShow" title="what markers show, on every chart"></span>
   <div id="ranges"><span id="rangeBtns" style="display:contents"></span>
     <button id="volBtn" title="show / hide the wave of the volume behind the price (v)">Vol</button>
+    <button id="edgeBtn" title="only the first and last 20 minutes of each session (o)">Open+close</button>
     <button id="maBtn" title="add a moving average line (m)">MA</button>
     <button id="jumpBtn" title="jump to a date (d)">📅</button>
     <button id="rangeCfg" title="customize the ranges and how much history is kept">⚙</button></div>
@@ -208,7 +210,7 @@
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
-<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
+<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -525,9 +527,66 @@ function allVolumes() {      // volume bars [t, typical price, shares]: earlier 
   return avCache.rows;
 }
 const lastAtOrBefore = (a, t) => { let lo = -1, hi = a.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; a[m][0] <= t ? lo = m : hi = m - 1; } return lo; };
+// ---------------------------------------------------------------- opens and closes: only the first and last 20 minutes of each session
+const EDGE = 20, FOLD = 2, EDGE_W = 2 * EDGE + 2 * FOLD;     // minutes shown at each end, the gap drawn after each, a session's width
+let showEdges = localStorage.getItem('stockwatch.edges') === 'on';
+const edgeRange = () => { const r = parseRange(rangeLabel); return !r || r.day || r.minutes >= 1440; };   // shorter ranges have no whole session to fold
+const edgesOn = () => showEdges && !ALLDAY && edgeRange();
+function edgeOf(t) {             // 0: in the first minutes, 1: in the last ones, null: neither
+  const [o, c] = regWin(t, false);
+  return t < o || t >= c ? null : t < o + EDGE * 60000 ? 0 : t >= c - EDGE * 60000 ? 1 : null;
+}
+const edgeCache = new WeakMap();
+function edgePoints(src) {       // the prices of src in those minutes. Days stored hourly are left out: one price can't show 20 minutes
+  let v = edgeCache.get(src);
+  if (!v) {
+    const gaps = dayGaps(allPoints());
+    v = src.filter(p => edgeOf(p[0]) != null && !(gaps.get(regWin(p[0])[0]) > EDGE * 30000));
+    edgeCache.set(src, v);
+  }
+  return v;
+}
+const viewPoints = () => edgesOn() ? edgePoints(allPoints()) : allPoints();
+// Where times go on the x axis: minutes, with every session as wide as the others and the hidden hours folded away.
+function edgeLayout(pts) {
+  const wins = [];
+  for (const p of pts) { const w = regWin(p[0]); if (!wins.length || wins[wins.length - 1][0] !== w[0]) wins.push(w); }
+  const v = t => {
+    const k = lastAtOrBefore(wins, t);
+    if (k < 0) return 0;
+    const [o, c] = wins[k], a = (t - o) / 60000, z = (c - t) / 60000;
+    return k * EDGE_W + (a <= EDGE ? a : z > EDGE ? EDGE + FOLD / 2 : 2 * EDGE + FOLD - Math.max(0, z));
+  };
+  const at = x => {                // the time at x, null inside a gap
+    const w = wins[Math.floor(x / EDGE_W)], m = x - Math.floor(x / EDGE_W) * EDGE_W;
+    return !w ? null : m <= EDGE ? w[0] + m * 60000 : m >= EDGE + FOLD && m <= 2 * EDGE + FOLD ? w[1] - (2 * EDGE + FOLD - m) * 60000 : null;
+  };
+  const shown = t => edgeOf(t) != null && wins.some(w => w[0] === regWin(t)[0]);
+  return {wins, v, at, shown};
+}
+// How far the price moved in the first (side 0) or last (1) minutes of session w = [open, close]: from the official open,
+// or to the official close, where they are known (the first stored price can be a minute late); null: no prices there.
+function edgeMove(w, side) {
+  const a = allPoints(), cut = side ? w[1] - EDGE * 60000 : w[0] + EDGE * 60000, oc = sessionOC(nyDay(w[0]));
+  const i0 = lastAtOrBefore(a, (side ? cut : w[0]) - 1) + 1, i1 = lastAtOrBefore(a, (side ? w[1] : cut) - 1);
+  if (i1 < i0) return null;
+  const b = side && i0 > 0 && a[i0 - 1][0] >= Math.max(w[0], cut - 5 * 60000) ? i0 - 1 : i0;     // the price standing when the last minutes began
+  return (side && oc.close != null ? oc.close : a[i1][1]) - (!side && oc.open != null ? oc.open : a[b][1]);
+}
+function setEdges(on) {
+  if (on && ALLDAY) return toast(`${SYM} trades around the clock: it has no open or close to show.`);
+  showEdges = on; localStorage.setItem('stockwatch.edges', on ? 'on' : 'off');
+  if (on && !edgeRange()) setRange('Day');
+  if (on && D && viewEnd != null) {
+    const e = edgePoints(allPoints());
+    if (!e.length || viewEnd < e[0][0]) { viewEnd = null; toast('That day has only hourly prices: back to the latest session.'); }
+  }
+  draw();
+}
+$('edgeBtn').onclick = () => setEdges(!edgesOn());
 function sessionBounds(a, i) {   // a session is a run of prices without a gap of 3 hours or more
   let s = i, e = i;
-  if (ALLDAY) {                    // crypto: the New York calendar day
+  if (ALLDAY || edgesOn()) {       // crypto: the New York calendar day; opens and closes: hours apart, but one session
     const [o, c] = regWin(a[i][0]);
     while (s > 0 && a[s - 1][0] >= o) s--;
     while (e < a.length - 1 && a[e + 1][0] < c) e++;
@@ -539,7 +598,7 @@ function sessionBounds(a, i) {   // a session is a run of prices without a gap o
 }
 function step(dir) {
   if (!D) return;
-  const r = parseRange(rangeLabel), a = allPoints();
+  const r = parseRange(rangeLabel), a = viewPoints();
   if (a.length < 2) return;
   const tEnd = a[a.length - 1][0];
   let E = viewEnd ?? tEnd;
@@ -567,7 +626,7 @@ function toLive() { viewEnd = null; draw(); }
 // jump to a date (and a time, for ranges shorter than a day): the view then ends there
 function openJump() {
   if (!D) return;
-  const a = allPoints();
+  const a = viewPoints();
   if (a.length < 2) return toast('No prices stored yet.');
   const r = parseRange(rangeLabel) || {day: true}, tEnd = a[a.length - 1][0], E0 = viewEnd ?? tEnd;
   const pad = v => String(v).padStart(2, '0'), d0 = new Date(E0);
@@ -600,7 +659,7 @@ function openJump() {
 // slide the window by ms (negative = back in time), skipping over nights and weekends with no prices
 function pan(ms) {
   if (!D || !ms) return;
-  const r = parseRange(rangeLabel), a = allPoints();
+  const r = parseRange(rangeLabel), a = viewPoints();
   if (!r || r.day || a.length < 2) return;
   const R = r.minutes * 60000, tEnd = a[a.length - 1][0];
   let E = (viewEnd ?? tEnd) + ms;
@@ -698,6 +757,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'm') { e.preventDefault(); openMA(); return; }
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
+  if (e.key === 'o') { e.preventDefault(); setEdges(!edgesOn()); return; }
   if (e.key === 'e') {
     showExt = !showExt; localStorage.setItem('stockwatch.ext', showExt ? 'on' : 'off');
     toast(showExt ? 'Showing pre-market and after hours (shaded).' : 'Showing regular hours only.');
@@ -1135,6 +1195,7 @@ function showHelp() {
     <tr><td>${k('m')} or MA</td><td>add a moving average line: how many bars, the bar size, simple or exponential; dashed lines a set % below or above it (e.g. −20 and −35); click its label to edit it, 🔔 sets an alarm on it for this stock, × removes it</td></tr>
     <tr><td>${k('v')} or Vol</td><td>show / hide the wave of the volume behind the price: the higher, the more shares traded per minute</td></tr>
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
+    <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
     <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection</td></tr>
     <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
     <tr><td>drag</td><td>select a stretch of the line: change, time, high and low</td></tr>
@@ -1395,8 +1456,8 @@ const volAt = t => { const rows = volRates(), i = lastAtOrBefore(rows, t); retur
 let waveCache = {key: '', src: null, w: null};
 // Heights (0 to VOL_TOP) every few pixels of the view. Up to the level that 97% of the view stays under, height is
 // in proportion to volume; the opening and closing rush, up to 90 times a normal minute, is squeezed into what is left.
-function volWave(pts, multi, live, xOf, L, pw) {
-  const src = volRates(), n = pts.length, key = `${n}-${pts[0][0]}-${pts[n - 1][0]}-${multi}-${live}-${pw}-${showExt}`;
+function volWave(pts, multi, live, xOf, L, pw, edge) {
+  const src = volRates(), n = pts.length, key = `${n}-${pts[0][0]}-${pts[n - 1][0]}-${multi}-${live}-${pw}-${showExt}-${!!edge}`;
   if (waveCache.key === key && waveCache.src === src) return waveCache.w;
   const STEP = 3, K = Math.ceil(pw / STEP), v = new Float64Array(K), t0 = pts[0][0], t1 = pts[n - 1][0];
   let end = src.length, xEnd = L + pw;
@@ -1405,7 +1466,7 @@ function volWave(pts, multi, live, xOf, L, pw) {
   const widths = [];
   for (let i = Math.max(0, lastAtOrBefore(src, t0)); i < end && src[i][0] <= t1; i++) {
     const [a, b, rate] = src[i];
-    if (b <= t0 || !showExt && extKind(a)) continue;
+    if (b <= t0 || !showExt && extKind(a) || edge && !edge.shown(a)) continue;
     const xa = xOf(Math.max(a, t0)) - L, xb = Math.min(pw, Math.max(xOf(Math.min(b, t1)) - L, xa + (multi ? pw / n : 0)));
     widths.push(xb - xa);
     for (let k = Math.max(0, Math.floor(xa / STEP)); k < K && k * STEP < xb; k++)
@@ -1413,10 +1474,11 @@ function volWave(pts, multi, live, xOf, L, pw) {
   }
   const last = Math.max(0, Math.min(K, Math.ceil((xEnd - L) / STEP)));
   // where volume is known: regular hours of the days that have it stored. Elsewhere there is no wave, rather than a zero.
+  const e0 = edge && edge.v(t0), e1 = edge && edge.v(t1);
   const days = new Set(src.map(q => regWin(q[0])[0])), known = new Uint8Array(last);
   for (let k = 0; k < last; k++) {
-    const f = Math.min(1, (k + .5) * STEP / pw), t = multi ? pts[Math.round(f * (n - 1))][0] : t0 + f * (t1 - t0), w = regWin(t);
-    known[k] = t >= w[0] && t < w[1] + 60000 && days.has(w[0]) ? 1 : 0;
+    const f = Math.min(1, (k + .5) * STEP / pw), t = edge ? edge.at(e0 + f * (e1 - e0)) : multi ? pts[Math.round(f * (n - 1))][0] : t0 + f * (t1 - t0), w = regWin(t);
+    known[k] = t != null && t >= w[0] && t < w[1] + 60000 && days.has(w[0]) ? 1 : 0;
   }
   const mid = widths.sort((a, b) => a - b)[widths.length >> 1] || 0;
   const sd = Math.max(2, Math.min(40, mid / STEP * .35)), m = Math.ceil(sd * 2.5), out = new Float64Array(last);
@@ -1484,12 +1546,12 @@ function series() {
   // intraday ranges: real time on x. ranges of a day or more: 1-minute bars side by side,
   // so nights and weekends take no space. viewEnd moves the window back into history.
   const r = parseRange(rangeLabel) || parseRange('Day');
-  const a = allPoints();
+  const a = viewPoints(), edges = edgesOn();
   const tEnd = a.length ? a[a.length - 1][0] : Date.now();
   const E = viewEnd ?? tEnd, live = viewEnd == null;
   const multi = !r.day && r.minutes >= 1440;
   let src = a;
-  if (multi) {          // today's prices one per minute, like the older days
+  if (multi && !edges) {          // today's prices one per minute, like the older days
     const key = `${a.length}-${tEnd}`;
     if (minsCache.key !== key) {
       const m = []; let lastMin = -1;
@@ -1508,6 +1570,14 @@ function series() {
     pts = src.slice(lastAtOrBefore(src, E - R) + 1, lastAtOrBefore(src, E) + 1);
   }
   if (pts.length < 2) pts = src.slice(Math.max(0, lastAtOrBefore(src, E) - 1), lastAtOrBefore(src, E) + 1);
+  if (edges) {
+    if (multi) { const m = []; for (const p of pts) { if (m.length && Math.floor(m[m.length - 1][0] / 60000) === Math.floor(p[0] / 60000)) m[m.length - 1] = p; else m.push(p); } pts = m; }
+    const edge = edgeLayout(pts), all = allPoints();
+    // some days of the time shown have only hourly prices
+    edge.cut = multi && a.length > 0 && all[0][0] < a[0][0] - 86400000 && E - r.minutes * 60000 < regWin(a[0][0])[0] - 86400000;
+    return {pts, vx: pts.map(p => edge.v(p[0])), multi: true, r, live, edge,
+            today: live && r.day && pts.length > 0 && nyDay(pts[pts.length - 1][0]) === D.session};
+  }
   return {pts, vx: multi ? pts.map((p, i) => i) : pts.map(p => p[0]), multi, r, live, today: live && r.day};
 }
 
@@ -1581,10 +1651,17 @@ function draw() {
   ctx.clearRect(0, 0, W, Hh);
   if (!D) return;
   renderMA();
+  $('edgeBtn').classList.toggle('on', edgesOn()); $('edgeBtn').setAttribute('aria-pressed', edgesOn());
 
-  const {pts, vx, multi, r, live: atLive, today} = series();
-  histNote(atLive, pts, multi);
+  const {pts, vx, multi, r, live: atLive, today, edge} = series();     // edge: only opens and closes are shown
   const n = pts.length;
+  if (edge && n < 2) {
+    SC = null; MK = []; tip.style.display = 'none';
+    ctx.font = '14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#8a90a0';
+    ctx.fillText('No prices stored for the first or last 20 minutes of a session yet', W / 2, Hh / 2);
+    return;
+  }
+  histNote(atLive, pts, multi);
   if (n < 2) return;
   const v0 = vx[0], v1 = Math.max(vx[n - 1], v0 + 1);
 
@@ -1597,14 +1674,14 @@ function draw() {
   {                                // markers in the time shown: in view too when reasonably close (a broker's price
     const span = hi - lo;          // can sit off the market's, e.g. Revolut's crypto spread); further off, an arrow at the edge
     for (const m of mineOf(SYM).markers || []) {
-      if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000) continue;
+      if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000 || edge && !edge.shown(m.t)) continue;
       if (m.price > hi && m.price - hi < span * 0.6 + 3) hi = m.price;
       if (m.price < lo && lo - m.price < span * 0.6 + 3) lo = m.price;
     }
   }
   const mas = maLines.map(l => {   // each average at the points shown; in view too when reasonably close
     const {vals, ends, a} = maValues(l), v = new Float64Array(n);
-    const every = l.bar === '1d' && !multi;     // within a day a day bar has no closes to join: the value at every price
+    const every = l.bar === '1d' ? !multi || edge && r.day : !!edge;     // within a day a day bar has no closes to join: the value at every price
     let j = lastAtOrBefore(a, pts[0][0]), mlo = Infinity, mhi = -Infinity;
     for (let i = 0; i < n; i++) {
       while (j < a.length - 1 && a[j + 1][0] <= pts[i][0]) j++;
@@ -1624,7 +1701,7 @@ function draw() {
   }
   if (today && D.prevClose) { lo = Math.min(lo, D.prevClose); hi = Math.max(hi, D.prevClose); }
   // the session shown (intraday views): its official open, and close once it's over
-  const oc = multi ? null : sessionOC(nyDay(pts[n - 1][0]), r.day ? pts : null);
+  const oc = multi && !r.day ? null : sessionOC(nyDay(pts[n - 1][0]), r.day ? pts : null);
   if (oc && r.day) for (const v of [oc.open, oc.close]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const pad = (hi - lo) * 0.08 || 0.5; lo -= pad; hi += pad;
   if (yZoom !== 1) { const c = (lo + hi) / 2, h = (hi - lo) / 2 * yZoom; lo = c - h; hi = c + h; }   // dragged on the price axis
@@ -1635,10 +1712,22 @@ function draw() {
   const xi = i => x(vx[i]);
   const near = t => { let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; (pts[m][0] <= t ? a = m : b = m); }
                       return Math.abs(pts[a][0] - t) <= Math.abs(pts[b][0] - t) ? a : b; };
+  const iAt = vv => { let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; (vx[m] <= vv ? a = m : b = m); }     // the point nearest to a place on the x axis
+                      return Math.abs(vx[a] - vv) <= Math.abs(vx[b] - vv) ? a : b; };
+  const runsOf = (a, b) => {       // stretches of a..b drawn as one line: opens and closes don't join over the hidden hours
+    if (!edge) return [[a, b]];
+    const out = [];
+    for (let i = a; i <= b; i++) {
+      const id = Math.floor(vx[i] / EDGE_W) * 2 + edgeOf(pts[i][0]);
+      if (out.length && out[out.length - 1][2] === id) out[out.length - 1][1] = i; else out.push([i, i, id]);
+    }
+    return out;
+  };
+  const vis = t => !edge || edge.shown(t);
   // pixel <-> (time, price) for this view; multi-day views place points by index
-  const tx = t => multi ? xi(near(t)) : x(t);
+  const tx = t => edge ? x(edge.v(t)) : multi ? xi(near(t)) : x(t);
   const tAt = px => { const vv = v0 + (px - L) / pw * (v1 - v0);
-                      return multi ? pts[Math.max(0, Math.min(n - 1, Math.round(vv)))][0] : vv; };
+                      return multi ? pts[iAt(vv)][0] : vv; };
   const pointAt = px => { const t = tAt(px); return pts[near(t)]; };
   SC = {lo, hi, T, ph, L, pw, R, tAt, pointAt};
 
@@ -1661,7 +1750,44 @@ function draw() {
     labelEnd = cx + w / 2;
     ctx.fillStyle = '#8a90a0'; ctx.fillText(label, cx, T + ph + 7);
   };
-  if (multi) {
+  let moves = [], movesUp = false, movesH = 0;     // opens and closes: the change over each, at the bottom; upright when they are narrow
+  if (edge) {
+    const px1 = pw / (v1 - v0);    // pixels per minute
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    edge.wins.forEach((w, k) => [0, 1].forEach(side => {
+      const from = k * EDGE_W + side * (EDGE + FOLD), x0 = Math.max(L, x(from)), x1 = Math.min(L + pw, x(from + EDGE)), d = x1 > x0 ? edgeMove(w, side) : null;
+      if (d == null) return;
+      const text = (d >= .005 ? '+' : '') + fmt(Math.abs(d) < .005 ? 0 : d);
+      moves.push({x0, x1, text, w: ctx.measureText(text).width, col: d >= .005 ? '#2fbf71' : d <= -.005 ? '#f0524f' : '#8a90a0'});
+    }));
+    const widest = Math.max(0, ...moves.map(m => m.w));
+    movesUp = widest + 8 > EDGE * px1;
+    moves = moves.filter(m => m.x1 - m.x0 >= (movesUp ? 10 : m.w));     // no room at all, or a block cut short by the chart's edge
+    movesH = !moves.length ? 0 : movesUp ? widest + 8 : 20;
+    ctx.font = '12px system-ui, sans-serif';
+    edge.wins.forEach(([o, c], k) => {
+      for (const [side, col, name] of [[0, '#7aa2c8', `first ${EDGE} min`], [1, '#d7c48a', `last ${EDGE} min`]]) {
+        const from = k * EDGE_W + side * (EDGE + FOLD), x0 = Math.max(L, x(from)), x1 = Math.min(L + pw, x(from + EDGE));
+        if (x1 <= x0) continue;
+        ctx.fillStyle = col + '14'; ctx.fillRect(x0, T, x1 - x0, ph);
+        if (!r.day) continue;
+        const every = [5, 10, 20].find(m => m * px1 > 50) || 20;
+        for (let m = 0; m <= EDGE; m += every) if (from + m >= v0 && from + m <= v1) vline(x(from + m), hhmm((side ? c - EDGE * 60000 : o) + m * 60000));
+        ctx.font = '11px system-ui, sans-serif';
+        if (x1 - x0 > ctx.measureText(name).width + 10) { ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(name, x0 + 5, T + 4); }
+        ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'center';
+      }
+    });
+    if (!r.day) {
+      let lastLabelX = -1e9;
+      edge.wins.forEach(([o], k) => {
+        const px = Math.max(L, x(k * EDGE_W)), next = k + 1 < edge.wins.length ? x((k + 1) * EDGE_W) : 1e9;
+        const show = px - lastLabelX > 46 && (k || next - px > 46);     // a day cut short at the left edge leaves its label to the next
+        if (show) lastLabelX = px;
+        vline(px, show ? new Date(nyDay(o) + 'T12:00:00Z').toLocaleDateString([], {weekday: 'short', day: 'numeric', timeZone: 'UTC'}) : '');
+      });
+    }
+  } else if (multi) {
     const starts = [];          // New York trading days: after hours run past midnight in Europe
     pts.forEach((p, i) => { if (!i || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) starts.push(i); });
     // a day cut short at the left edge gives its label to the next one when both don't fit
@@ -1681,7 +1807,7 @@ function draw() {
   // session opens and closes: a dotted vertical line at each, labelled with the official price when there's room
   {
     const runs = []; let s0 = 0;
-    for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000
+    for (let i = 1; i <= n; i++) if (i === n || (edge ? regWin(pts[i][0])[0] !== regWin(pts[i - 1][0])[0] : pts[i][0] - pts[i - 1][0] >= 3 * 3600000)
                                     || (ALLDAY && nyDay(pts[i][0]) !== nyDay(pts[i - 1][0]))) { runs.push([s0, i - 1]); s0 = i; }
     const lastLab = {open: -1e9, close: -1e9};
     const vmark = (px, color, kind, label) => {
@@ -1692,7 +1818,7 @@ function draw() {
       const w = ctx.measureText(label).width + 8;
       if (px - lastLab[kind] < w + 6) return;      // labels too close: line only
       lastLab[kind] = px;
-      const ly = T + ph - (kind === 'open' ? 30 : 14);
+      const ly = T + ph - (kind === 'open' ? 30 : 14) - movesH;
       const lx = kind === 'open' ? Math.min(px + 2, L + pw - w) : Math.max(px - w - 2, L);
       ctx.fillStyle = '#0f1115d0'; ctx.fillRect(lx, ly - 7, w, 14);
       ctx.fillStyle = color; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 4, ly);
@@ -1746,13 +1872,13 @@ function draw() {
   if (oc && oc.close != null) hline(oc.close, '#d7c48a', `close ${fmt(oc.close)}`, [2, 3]);
   D.alarms.forEach((a, i) => a.ma || hline(a.price, acol(i), `${a.op === '>=' ? '≥' : '≤'} ${fmt(a.price)}  “${a.say}”`, [8, 5]));
 
-  const last = pts[n - 1][1], ref = !multi && atLive && D.prevClose ? D.prevClose : pts[0][1];
+  const last = pts[n - 1][1], ref = (edge ? today : !multi && atLive) && D.prevClose ? D.prevClose : pts[0][1];
   const live = stateOf(SYM).k === 'live';
   const col = !live ? '#8a90a0' : last >= ref ? '#2fbf71' : '#f0524f';
   const grad = ctx.createLinearGradient(0, T, 0, T + ph);
   grad.addColorStop(0, col + '40'); grad.addColorStop(1, col + '00');
   ctx.save(); ctx.beginPath(); ctx.rect(L, T - 4, pw + 4, ph + 8); ctx.clip();   // stretched prices stay inside the chart
-  const wave = showVol && volWave(pts, multi, atLive && live, t => multi ? xi(Math.min(n - 1, Math.max(0, lastAtOrBefore(pts, t - 1) + 1))) : x(t), L, pw);
+  const wave = showVol && volWave(pts, multi, atLive && live, t => edge ? x(edge.v(t)) : multi ? xi(Math.min(n - 1, Math.max(0, lastAtOrBefore(pts, t - 1) + 1))) : x(t), L, pw, edge);
   if (wave) {                      // behind the price; its height is a share of the chart's, whatever the price scale
     const X = k => Math.min(L + pw, L + (k + .5) * wave.step), Y = k => T + ph * (1 - wave.h[k]);
     ctx.fillStyle = VOL_COL + '38'; ctx.strokeStyle = VOL_COL + 'c0'; ctx.lineWidth = 1.2; ctx.lineJoin = 'round';
@@ -1765,14 +1891,23 @@ function draw() {
       top(); ctx.stroke();
     }
   }
-  const path = () => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(xi(i), y(p[1])) : ctx.moveTo(xi(i), y(p[1]))); };
-  path(); ctx.lineTo(xi(n - 1), T + ph); ctx.lineTo(xi(0), T + ph); ctx.closePath();
-  ctx.fillStyle = grad; ctx.fill();
-  path(); ctx.strokeStyle = col; ctx.lineWidth = multi ? 1.2 : 1.6; ctx.lineJoin = 'round'; ctx.stroke();
+  const path = (a, b, fill) => {   // the price line from point a to point b, or the area under it
+    ctx.beginPath();
+    for (const [s, e] of runsOf(a, b)) {
+      ctx.moveTo(xi(s), y(pts[s][1]));
+      for (let i = s + 1; i <= e; i++) ctx.lineTo(xi(i), y(pts[i][1]));
+      if (fill) { ctx.lineTo(xi(e), T + ph); ctx.lineTo(xi(s), T + ph); ctx.closePath(); }
+      else if (s === e) ctx.lineTo(xi(s) + 1.5, y(pts[s][1]));     // a price on its own: a dot
+    }
+  };
+  path(0, n - 1, true); ctx.fillStyle = grad; ctx.fill();
+  path(0, n - 1); ctx.strokeStyle = col; ctx.lineWidth = multi ? 1.2 : 1.6; ctx.lineJoin = 'round'; ctx.stroke();
   for (const {l, v} of mas) {
     const segs = [];             // [x, average] of each unbroken stretch
     let seg = null;
+    const cuts = edge && new Set(runsOf(0, n - 1).map(q => q[0]));
     for (let i = 0; i < n; i++) {
+      if (edge && (l.bar !== '1d' || r.day) && cuts.has(i)) seg = null;     // like the price; day averages have one value a day to join
       if (v[i] === Infinity) continue;
       if (Number.isNaN(v[i])) { seg = null; continue; }
       const X = xi(i);
@@ -1806,20 +1941,26 @@ function draw() {
     ctx.fillText(`${a.op === '>=' ? '≥' : '≤'} “${a.say}”`, L + pw - 4, y(v) + 4); ctx.restore();
   });
 
-  D.alarms.forEach((a, i) => a.hits.forEach(([t, v]) => { if (t >= pts[0][0]) {
-    ctx.fillStyle = acol(i); ctx.beginPath(); ctx.arc(multi ? xi(near(t)) : x(t), y(v), 5, 0, 7); ctx.fill(); } }));
+  D.alarms.forEach((a, i) => a.hits.forEach(([t, v]) => { if (t >= pts[0][0] && vis(t)) {
+    ctx.fillStyle = acol(i); ctx.beginPath(); ctx.arc(tx(t), y(v), 5, 0, 7); ctx.fill(); } }));
 
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(xi(n - 1), y(last), 3.5, 0, 7); ctx.fill();
   ctx.restore();
+  ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const m of moves) {
+    ctx.save(); ctx.translate((m.x0 + m.x1) / 2, T + ph - (movesUp ? m.w / 2 + 4 : 11)); if (movesUp) ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#0f1115d0'; ctx.fillRect(-m.w / 2 - 3, movesUp ? -6 : -8, m.w + 6, movesUp ? 12 : 16);
+    ctx.fillStyle = m.col; ctx.fillText(m.text, 0, .5); ctx.restore();
+  }
   const yl = Math.max(T + 10, Math.min(T + ph - 10, y(last)));   // the price tag stays on the axis
   ctx.fillStyle = col; ctx.fillRect(L + pw + 2, yl - 10, R - 4, 20);
   ctx.fillStyle = '#0f1115'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.font = 'bold 12px system-ui, sans-serif'; ctx.fillText(fmt(last), L + pw + 7, yl);
 
-  if (multi) {
+  if (multi && !r.day) {
     const chg = last - pts[0][1], pc = chg / pts[0][1] * 100;
     ctx.font = '13px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = col;
-    ctx.fillText(`${r.label}: ${chg >= 0 ? '+' : ''}${fmt(chg)} (${chg >= 0 ? '+' : ''}${fmt(pc)}%)  from ${fmt(pts[0][1])}`, L + 6, T + 4);
+    ctx.fillText(`${r.label}: ${chg >= 0 ? '+' : ''}${fmt(chg)} (${chg >= 0 ? '+' : ''}${fmt(pc)}%)  from ${fmt(pts[0][1])}${edge && edge.cut ? ' · days with only hourly prices left out' : ''}`, L + 6, T + 4);
   }
 
   // markers: notes pinned to the line (e.g. where you bought)
@@ -1828,7 +1969,7 @@ function draw() {
   ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
   for (const m0 of ms) {
     const m = mk(m0);
-    if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000) continue;
+    if (m.t < pts[0][0] - 60000 || m.t > pts[n - 1][0] + 60000 || !vis(m.t)) continue;
     const [lc, bg, fg] = MCAT[m.cat];
     const my0 = y(m.price), off = my0 < T + 4 ? -1 : my0 > T + ph - 4 ? 1 : 0;   // off the chart: above / below
     const mx = tx(m.t), my = off < 0 ? T + 9 : off > 0 ? T + ph - 9 : my0;
@@ -1870,7 +2011,7 @@ function draw() {
     const ja = nearA(Math.min(sel.t0, sel.t1)), jb = nearA(Math.max(sel.t0, sel.t1));
     const ta = A[ja][0], tb = A[jb][0];
     const ia = lastAtOrBefore(pts, ta - 1) + 1, ib = lastAtOrBefore(pts, tb);     // view indices inside the selection
-    const inA = ta >= pts[0][0] && ta <= pts[n - 1][0], inB = tb >= pts[0][0] && tb <= pts[n - 1][0];
+    const inA = ta >= pts[0][0] && ta <= pts[n - 1][0] && vis(ta), inB = tb >= pts[0][0] && tb <= pts[n - 1][0] && vis(tb);
     if ((jb > ja || sel.dragging) && ib >= ia) {
       const la = A[ja][1], lb = A[jb][1], dp = lb - la, pc = dp / la * 100, c = dp >= 0 ? '#2fbf71' : '#f0524f';
       let shi = -Infinity, slo = Infinity;
@@ -1879,11 +2020,10 @@ function draw() {
       for (let k = ia; k <= ib; k++) { if (pts[k][1] > vhi) vhi = pts[k][1]; if (pts[k][1] < vlo) vlo = pts[k][1]; }
       ctx.save();
       ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
-      const body = () => { ctx.beginPath(); for (let k = ia; k <= ib; k++) k === ia ? ctx.moveTo(xi(k), y(pts[k][1])) : ctx.lineTo(xi(k), y(pts[k][1])); };
       const g = ctx.createLinearGradient(0, T, 0, T + ph);
       g.addColorStop(0, c + '70'); g.addColorStop(1, c + '18');
-      body(); ctx.lineTo(xi(ib), T + ph); ctx.lineTo(xi(ia), T + ph); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
-      body(); ctx.strokeStyle = c; ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.stroke();
+      path(ia, ib, true); ctx.fillStyle = g; ctx.fill();
+      path(ia, ib); ctx.strokeStyle = c; ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.stroke();
       const ends = [[inA, ia], [inB, ib]].filter(([inside]) => inside).map(([, k]) => k);   // only ends that are on screen
       ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
       for (const k of ends) { ctx.beginPath(); ctx.moveTo(xi(k), T); ctx.lineTo(xi(k), T + ph); ctx.stroke(); }
@@ -1913,7 +2053,7 @@ function draw() {
       // an end near a marker (same reach as above): offer to move it onto the marker
       if (!sel.dragging) {
         const nearMk = (m, t, inView, k) => m.t !== t && (Math.abs(m.t - t) <= 180000 ||
-                       (inView && m.t >= pts[0][0] && m.t <= pts[n - 1][0] && Math.abs(tx(m.t) - xi(k)) <= 24));
+                       (inView && vis(m.t) && m.t >= pts[0][0] && m.t <= pts[n - 1][0] && Math.abs(tx(m.t) - xi(k)) <= 24));
         const ms = (mineOf(SYM).markers || []).filter(m => m.t > 0);
         const pick = (t, inView, k) => ms.filter(m => nearMk(m, t, inView, k)).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t))[0];
         const at = m => `“${mk(m).label}” ${day(m.t)}${hhmm(m.t)}`;
@@ -1945,7 +2085,7 @@ function draw() {
     } else if (jb > ja && !sel.dragging) {   // kept, but nothing of it in this view: say where it is
       const d = t => new Date(t).toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + hhmm(t);
       ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillStyle = '#8a90a0';
-      ctx.fillText(`selection ${d(ta)} → ${sel.track ? 'now' : d(tb)} is ${tb < pts[0][0] ? 'earlier' : 'later'} · Esc clears`, L + pw - 6, T + 4);
+      ctx.fillText(`selection ${d(ta)} → ${sel.track ? 'now' : d(tb)} is ${tb < pts[0][0] ? 'earlier' : ta > pts[n - 1][0] ? 'later' : 'in the hours not shown'} · Esc clears`, L + pw - 6, T + 4);
     }
     if (sel.dragging) { tip.style.display = 'none'; return; }
   }
@@ -1966,7 +2106,7 @@ function draw() {
   }
   if (hoverX != null && hoverX >= L && hoverX <= L + pw) {
     const vv = v0 + (hoverX - L) / pw * (v1 - v0);
-    const i = Math.max(0, Math.min(n - 1, multi ? Math.round(vv) : near(vv))), best = pts[i];
+    const i = Math.max(0, Math.min(n - 1, multi ? iAt(vv) : near(vv))), best = pts[i];
     const px = xi(i), py = y(best[1]);
     ctx.strokeStyle = '#555c6b'; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();

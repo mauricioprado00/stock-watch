@@ -39,6 +39,12 @@ It always fits the chart: height is in proportion to the shares traded per minut
 busiest 3%, mostly the open and the close, which is squeezed under 90% of the chart's height. While tracking, it ends at the
 last volume read, up to 5 minutes ago. Where no volume is stored (outside regular hours, some older days) there is no wave.
 
+The Open+close button (or `o`) shows only the first and last 20 minutes of each trading session, side by side: one
+session on Day, every session of the time shown on 1 day or longer. On a shorter range it switches to Day. The number at the
+bottom of each block is how far the price moved in it, from the official open and to the official close. Averages and
+measurements still use every stored price. Markers from the hours between are hidden, days stored hourly are left out,
+and crypto, which never closes, doesn't have it.
+
 ## How it works
 
 - One tracker process polls every tracked company in a single request (up to
