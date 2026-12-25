@@ -2324,6 +2324,17 @@ function draw() {
       });
       SC.sel = {xa: inA ? xi(ia) : -1e9, xb: inB ? xi(ib) : -1e9, ta, tb, buttons};
       ctx.restore();
+      if (subs.length) {           // the ends' lines and dots go on down through the graphs under the chart
+        ctx.save(); ctx.strokeStyle = c;
+        for (const k of ends) for (const g of subs) {
+          ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.moveTo(xi(k), g.top); ctx.lineTo(xi(k), g.top + SH); ctx.stroke();
+          if (Number.isNaN(g.v[k])) continue;
+          ctx.lineWidth = 2; ctx.setLineDash([]); ctx.fillStyle = '#0f1115';      // where it meets the graph, as on the price
+          ctx.beginPath(); ctx.arc(xi(k), g.sy(g.v[k]), 5, 0, 7); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
     } else if (jb > ja && !sel.dragging) {   // kept, but nothing of it in this view: say where it is
       const d = t => new Date(t).toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + hhmm(t);
       ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillStyle = '#8a90a0';
