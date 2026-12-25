@@ -90,7 +90,7 @@
   #maBtn { color:var(--fg) !important; }
   #volBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
   #edgeBtn.on { color:#e8d9a4 !important; border-color:#d7c48a !important; background:#d7c48a22 !important; }
-  #slopeBtn.on { color:#8fe0c8 !important; border-color:#3bceac !important; background:#3bceac22 !important; }
+  #slopeBtn.on, #curveBtn.on { color:#8fe0c8 !important; border-color:#3bceac !important; background:#3bceac22 !important; }
   #maList { display:none; gap:6px; flex-wrap:wrap; padding:0 22px 6px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
   #maList.some { display:flex; }
   #maList .chip { color:var(--muted); } #maList .chip b { color:var(--fg); font-weight:600; }
@@ -202,6 +202,7 @@
   <div id="ranges"><span id="rangeBtns" style="display:contents"></span>
     <button id="volBtn" title="show / hide the wave of the volume behind the price (v)">Vol</button>
     <button id="slopeBtn" title="show / hide the slope of the price under the chart: how fast it rises or falls (s)">dy/dx</button>
+    <button id="curveBtn" title="show / hide the second derivative under the chart: whether the slope itself is growing or shrinking (c)">d²y/dx²</button>
     <button id="edgeBtn" title="only the first and last 20 minutes of each session (o)">Open+close</button>
     <button id="maBtn" title="add a moving average line (m)">MA</button>
     <button id="jumpBtn" title="jump to a date (d)">📅</button>
@@ -212,7 +213,7 @@
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
-<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · <kbd>s</kbd> slope · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
+<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · <kbd>s</kbd> slope, <kbd>c</kbd> its change · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -760,6 +761,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
   if (e.key === 's') { e.preventDefault(); setSlope(!showSlope); return; }
+  if (e.key === 'c') { e.preventDefault(); setCurve(!showCurve); return; }
   if (e.key === 'o') { e.preventDefault(); setEdges(!edgesOn()); return; }
   if (e.key === 'e') {
     showExt = !showExt; localStorage.setItem('stockwatch.ext', showExt ? 'on' : 'off');
@@ -1199,6 +1201,7 @@ function showHelp() {
     <tr><td>${k('v')} or Vol</td><td>show / hide the wave of the volume behind the price: the higher, the more shares traded per minute</td></tr>
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
     <tr><td>${k('s')} or dy/dx</td><td>show / hide the slope of the price under the chart: how fast it rises (green) or falls (red), smoothed over the time written on it</td></tr>
+    <tr><td>${k('c')} or d²y/dx²</td><td>show / hide the second derivative: green where the slope is growing (a rise speeding up, or a fall slowing down), red where it is shrinking (a rise slowing down, or a fall speeding up)</td></tr>
     <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
     <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection</td></tr>
     <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
@@ -1506,7 +1509,15 @@ function setSlope(on) {
 }
 $('slopeBtn').onclick = () => setSlope(!showSlope);
 $('slopeBtn').classList.toggle('on', showSlope); $('slopeBtn').setAttribute('aria-pressed', showSlope);
-let slopeCache = {key: '', s: null};
+let showCurve = localStorage.getItem('stockwatch.curve') === 'on';      // the second derivative
+function setCurve(on) {
+  showCurve = on; localStorage.setItem('stockwatch.curve', on ? 'on' : 'off');
+  $('curveBtn').classList.toggle('on', on); $('curveBtn').setAttribute('aria-pressed', on);
+  draw();
+}
+$('curveBtn').onclick = () => setCurve(!showCurve);
+$('curveBtn').classList.toggle('on', showCurve); $('curveBtn').setAttribute('aria-pressed', showCurve);
+let slopeCache = {key: '', s: null}, curveCache = {key: '', s: null};
 // The price itself jumps up and down with every trade, so its slope at a moment is that of the straight line that best
 // fits the prices around it (least squares), up to a 50th of the time shown to each side. runs: the stretches [from, to]
 // of pts to follow; nights and other gaps between them don't count, except where `joined` (a month or more).
@@ -1535,6 +1546,41 @@ function slopes(pts, runs, joined, unit) {
   }
   slopeCache = {key, s: {v, h: widest, max}};
   return slopeCache.s;
+}
+// The second derivative: twice the bend of the parabola that best fits the prices around each moment. It takes twice the
+// time the slope does, as bends show up less over the noise. Same arguments as slopes().
+function curves(pts, runs, joined, unit) {
+  const n = pts.length, key = `${n}-${pts[0].join()}-${pts[n - 1].join()}-${runs.length}-${joined}-${unit}`;
+  if (curveCache.key === key) return curveCache.s;
+  const v = new Float64Array(n).fill(NaN), tau = new Float64Array(n), p0 = pts[0][1];
+  for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; tau[i] = tau[i - 1] + (joined && d >= 3 * 3600000 ? 60000 : d) / 60000; }
+  const want = runs.reduce((q, [a, b]) => q + tau[b] - tau[a], 0) / 25;
+  let widest = 0, max = 0;
+  for (const [a, b] of runs) {
+    if (b - a < 3) continue;
+    const gaps = []; for (let i = a + 1; i <= b; i++) gaps.push(tau[i] - tau[i - 1]);
+    const len = tau[b] - tau[a], h = Math.max(Math.min(want, len / 2), 4 * gaps.sort((x, y) => x - y)[gaps.length >> 1]);
+    widest = Math.max(widest, Math.min(h, len));
+    let lo = a, hi = a, at = tau[a], m, s1, s2, s3, s4, q0, q1, q2;    // sums of powers of u, the time from `at` in units of h
+    const add = (i, k) => { const u = (tau[i] - at) / h, q = (pts[i][1] - p0) * k, uu = u * u;
+                            m += k; s1 += k * u; s2 += k * uu; s3 += k * uu * u; s4 += k * uu * uu; q0 += q; q1 += q * u; q2 += q * uu; };
+    const reset = () => { m = s1 = s2 = s3 = s4 = q0 = q1 = q2 = 0; };
+    reset();
+    for (let i = a; i <= b; i++) {
+      if (tau[i] - at > 4 * h) { at = tau[i]; reset(); for (let k = lo; k < hi; k++) add(k, 1); }     // start over near by: far from it, digits get lost
+      while (hi <= b && tau[hi] <= tau[i] + h) add(hi++, 1);
+      while (tau[lo] < tau[i] - h) add(lo++, -1);
+      if (m < 4 || tau[hi - 1] - tau[lo] < h * .5) continue;
+      const c = s1 / m, qm = q0 / m;                                   // the same sums around the middle of the window
+      const d2 = s2 - m * c * c, d3 = s3 - 3 * c * s2 + 2 * m * c ** 3, d4 = s4 - 4 * c * s3 + 6 * c * c * s2 - 3 * m * c ** 4;
+      const e1 = q1 - c * q0, e2 = q2 - 2 * c * q1 + c * c * q0 - qm * d2, den = (d4 - d2 * d2 / m) * d2 - d3 * d3;
+      if (!(den > 1e-7 * d4 * d2)) continue;
+      v[i] = 2 * (e2 * d2 - e1 * d3) / den / (h * h) * unit * unit;
+      max = Math.max(max, Math.abs(v[i]));
+    }
+  }
+  curveCache = {key, s: {v, h: widest, max}};
+  return curveCache.s;
 }
 const fmtSlope = (v, max) => { const d = Math.max(2, Math.min(5, max > 0 ? 2 - Math.floor(Math.log10(max)) : 2)), q = +v.toFixed(d);
                                return (q > 0 ? '+' : '') + fmt(q || 0, d); };
@@ -1752,8 +1798,9 @@ function draw() {
   if (yZoom !== 1) { const c = (lo + hi) / 2, h = (hi - lo) / 2 * yZoom; lo = c - h; hi = c + h; }   // dragged on the price axis
 
   const L = 10, R = 70, T = 12, B = 26, pw = W - L - R;
-  const SH = showSlope ? Math.max(40, Math.min(170, Hh * .26)) : 0, ST = Hh - SH - 4;      // the slope graph: its height and top
-  const ph = Hh - T - B - (SH ? SH + 4 : 0);
+  const PN = showSlope + showCurve, SH = PN ? Math.max(40, Math.min(170, Hh * (PN > 1 ? .2 : .26))) : 0;   // the graphs under the chart: how many, their height
+  const ST = Hh - PN * (SH + 4);         // the top of the first
+  const ph = Hh - T - B - PN * (SH + 4);
   const x = v => L + (v - v0) / (v1 - v0) * pw;
   const y = v => T + (hi - v) / (hi - lo) * ph;
   const xi = i => x(vx[i]);
@@ -2010,8 +2057,8 @@ function draw() {
     ctx.fillText(`${r.label}: ${chg >= 0 ? '+' : ''}${fmt(chg)} (${chg >= 0 ? '+' : ''}${fmt(pc)}%)  from ${fmt(pts[0][1])}${edge && edge.cut ? ' · days with only hourly prices left out' : ''}`, L + 6, T + 4);
   }
 
-  let sl = null;                   // the slope of the price, under the chart
-  if (SH) {
+  const subs = [];                 // under the chart: the slope of the price and the slope's own change
+  if (PN) {
     const joined = multi && !edge && r.minutes >= 43200, gap3 = [];
     if (edge || joined) gap3.push(...runsOf(0, n - 1));
     else { let s0 = 0; for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) { gap3.push([s0, i - 1]); s0 = i; } }
@@ -2022,38 +2069,40 @@ function draw() {
       return m / days;
     };
     const [unit, per] = (r.day ? !!edge : r.minutes <= 240) ? [1, 'minute'] : joined ? [dayLen(), 'day'] : [60, 'hour'];
-    const {v, h, max} = slopes(pts, gap3, joined, unit), mid = ST + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
-    sl = {v, max, per, sy};
-    ctx.fillStyle = '#14171e'; ctx.fillRect(L, ST, pw, SH);
-    ctx.save(); ctx.beginPath(); ctx.rect(L, ST, pw, SH); ctx.clip();
-    const segs = [];               // [x, y] of each unbroken stretch
-    for (const [a, b] of gap3) {
-      let g = null;
-      for (let i = a; i <= b; i++) {
-        if (Number.isNaN(v[i])) { g = null; continue; }
-        const X = xi(i);
-        if (g && X - g[g.length - 1][0] < .5 && i < b) continue;       // more prices than pixels
-        if (!g) segs.push(g = []);
-        g.push([X, sy(v[i])]);
+    for (const second of [false, true].filter(k => k ? showCurve : showSlope)) {
+      const top0 = ST + subs.length * (SH + 4), {v, h, max} = (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
+      subs.push({v, max, sy, top: top0, per: `per ${per}${second ? '²' : ''}`});
+      ctx.fillStyle = '#14171e'; ctx.fillRect(L, top0, pw, SH);
+      ctx.save(); ctx.beginPath(); ctx.rect(L, top0, pw, SH); ctx.clip();
+      const segs = [];               // [x, y] of each unbroken stretch
+      for (const [a, b] of gap3) {
+        let g = null;
+        for (let i = a; i <= b; i++) {
+          if (Number.isNaN(v[i])) { g = null; continue; }
+          const X = xi(i);
+          if (g && X - g[g.length - 1][0] < .5 && i < b) continue;       // more prices than pixels
+          if (!g) segs.push(g = []);
+          g.push([X, sy(v[i])]);
+        }
       }
+      for (const [top, c] of [[top0, '#2fbf71'], [mid, '#f0524f']]) {      // rising above the middle, falling below it
+        ctx.save(); ctx.beginPath(); ctx.rect(L, top, pw, SH / 2); ctx.clip(); ctx.beginPath();
+        for (const g of segs) { ctx.moveTo(g[0][0], mid); for (const [X, Y] of g) ctx.lineTo(X, Y); ctx.lineTo(g[g.length - 1][0], mid); ctx.closePath(); }
+        ctx.fillStyle = c + '38'; ctx.fill(); ctx.beginPath();
+        for (const g of segs) g.forEach(([X, Y], k) => k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y));
+        ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore();
+      }
+      ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L, Math.round(mid) + .5); ctx.lineTo(L + pw, Math.round(mid) + .5); ctx.stroke();
+      ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      const hs = h * 2 >= 90 ? `${(h * 2 / 60).toFixed(1)} h` : h * 2 >= 1.5 ? `${Math.round(h * 2)} min` : `${Math.round(h * 120)} s`;
+      const name = max ? `${second ? 'change of the slope' : 'slope'} · ${D.currency === 'USD' ? '$' : D.currency || ''} per ${per}${second ? '²' : ''} · over ${hs}` : `${second ? 'change of the slope' : 'slope'}: too few prices here`;
+      ctx.fillStyle = '#0f1115d0'; ctx.fillRect(L + 2, top0 + 2, ctx.measureText(name).width + 8, 15);
+      ctx.fillStyle = '#8a90a0'; ctx.fillText(name, L + 6, top0 + 4);
+      ctx.restore();
+      ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#8a90a0'; ctx.textBaseline = 'middle';
+      if (max) for (const q of [max, 0, -max]) ctx.fillText(q ? fmtSlope(q, max) : '0', L + pw + 8, sy(q));
     }
-    for (const [top, c] of [[ST, '#2fbf71'], [mid, '#f0524f']]) {      // rising above the middle, falling below it
-      ctx.save(); ctx.beginPath(); ctx.rect(L, top, pw, SH / 2); ctx.clip(); ctx.beginPath();
-      for (const g of segs) { ctx.moveTo(g[0][0], mid); for (const [X, Y] of g) ctx.lineTo(X, Y); ctx.lineTo(g[g.length - 1][0], mid); ctx.closePath(); }
-      ctx.fillStyle = c + '38'; ctx.fill(); ctx.beginPath();
-      for (const g of segs) g.forEach(([X, Y], k) => k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y));
-      ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore();
-    }
-    ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(L, Math.round(mid) + .5); ctx.lineTo(L + pw, Math.round(mid) + .5); ctx.stroke();
-    ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    const hs = h * 2 >= 90 ? `${(h * 2 / 60).toFixed(1)} h` : h * 2 >= 1.5 ? `${Math.round(h * 2)} min` : `${Math.round(h * 120)} s`;
-    const name = max ? `slope · ${D.currency === 'USD' ? '$' : D.currency || ''} per ${per} · over ${hs}` : 'slope: too few prices here';
-    ctx.fillStyle = '#0f1115d0'; ctx.fillRect(L + 2, ST + 2, ctx.measureText(name).width + 8, 15);
-    ctx.fillStyle = '#8a90a0'; ctx.fillText(name, L + 6, ST + 4);
-    ctx.restore();
-    ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#8a90a0'; ctx.textBaseline = 'middle';
-    if (max) for (const q of [max, 0, -max]) ctx.fillText(q ? fmtSlope(q, max) : '0', L + pw + 8, sy(q));
   }
 
   // markers: notes pinned to the line (e.g. where you bought)
@@ -2204,13 +2253,13 @@ function draw() {
     ctx.strokeStyle = '#555c6b'; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();
     ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill();
-    if (sl && !Number.isNaN(sl.v[i])) {        // the slope at that moment
-      const q = sl.v[i], qy = sl.sy(q), text = `${fmtSlope(q, sl.max)} per ${sl.per}`;
+    for (const sl of subs) if (!Number.isNaN(sl.v[i])) {        // the slope and its change at that moment
+      const q = sl.v[i], qy = sl.sy(q), text = `${fmtSlope(q, sl.max)} ${sl.per}`;
       ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(px, ST); ctx.lineTo(px, ST + SH); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(px, sl.top); ctx.lineTo(px, sl.top + SH); ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, qy, 3.5, 0, 7); ctx.fill();
       ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      const tw = ctx.measureText(text).width + 10, lx = px + 8 + tw <= L + pw ? px + 8 : px - 8 - tw, ly = ST + SH - 11;
+      const tw = ctx.measureText(text).width + 10, lx = px + 8 + tw <= L + pw ? px + 8 : px - 8 - tw, ly = sl.top + SH - 11;
       ctx.fillStyle = '#0f1115e0'; ctx.fillRect(lx, ly - 9, tw, 18);
       ctx.fillStyle = q > 0 ? '#2fbf71' : q < 0 ? '#f0524f' : '#8a90a0'; ctx.fillText(text, lx + 5, ly);
     }

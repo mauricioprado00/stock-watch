@@ -50,6 +50,11 @@ was rising, below it falling, and the further away, the faster. Single trades ju
 of the straight line that best fits the prices around it; the graph says over how much time, and whether it is per minute,
 hour or trading day. Jumps between sessions don't count, except on ranges of 30 days or more, which follow the trend across days.
 
+The d²y/dx² button (or `c`) adds the second derivative, in a graph of its own, with or without the slope: green where the slope
+is growing (a rise speeding up, or a fall slowing down), red where it is shrinking (a rise slowing down, or a fall speeding up).
+It is the bend of the parabola that best fits the prices around each moment, over twice the slope's time, as bends are harder to
+tell from noise. It is in dollars per minute², hour² or day²: by how much the slope changes each minute, hour or day.
+
 ## How it works
 
 - One tracker process polls every tracked company in a single request (up to
