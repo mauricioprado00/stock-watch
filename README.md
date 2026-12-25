@@ -45,6 +45,11 @@ bottom of each block is how far the price moved in it, from the official open an
 measurements still use every stored price. Markers from the hours between are hidden, days stored hourly are left out,
 and crypto, which never closes, doesn't have it.
 
+The dy/dx button (or `s`) adds a graph of the price's slope under the chart, on any range: above the middle line the price
+was rising, below it falling, and the further away, the faster. Single trades jump too much for a slope, so each value is that
+of the straight line that best fits the prices around it; the graph says over how much time, and whether it is per minute,
+hour or trading day. Jumps between sessions don't count, except on ranges of 30 days or more, which follow the trend across days.
+
 ## How it works
 
 - One tracker process polls every tracked company in a single request (up to
