@@ -213,7 +213,7 @@
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
-<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · <kbd>s</kbd> slope, <kbd>c</kbd> its change · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
+<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · <kbd>s</kbd> slope, <kbd>c</kbd> its change · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · scroll to zoom · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -236,6 +236,9 @@ function parseRange(t) {
 let RANGES = ['5m', '15m', '20m', '30m', '45m', '1h', 'Day', '1W', '4W'], HISTDAYS = 28;   // settings.js replaces these
 let rangeLabel = (parseRange(params.get('r')) || {label: 'Day'}).label;
 let viewEnd = null;   // looking back in history: the shown window ends here (ms); null = live
+let zoom = null;      // scrolled in or out of the chosen range: {minutes, back: the view's end before it, edge: opens and closes only}
+const zoomName = m => m < 90 ? `${m < 10 ? +m.toFixed(1) : Math.round(m)}m` : m < 1440 ? `${+(m / 60).toFixed(1)}h` : `${+(m / 1440).toFixed(1)}d`;
+const curR = () => zoom ? {label: zoomName(zoom.minutes), minutes: zoom.minutes, day: false} : parseRange(rangeLabel);     // the range shown
 const Q = {};
 
 const fmt = (v, d = 2) => v == null ? '—' : v.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
@@ -440,9 +443,10 @@ function rangeList() {     // the configured ranges, plus the current one if it 
 }
 function buildRanges() {
   $('rangeBtns').innerHTML = rangeList().map(l =>
-    `<button class="${l === rangeLabel ? 'on' : ''} ${RANGES.includes(l) ? '' : 'temp'}" data-r="${l}"
-      ${RANGES.includes(l) ? '' : 'title="not in your list: ⚙ to keep it"'}>${l}</button>`).join('');
-  $('rangeBtns').querySelectorAll('button').forEach(b => b.onclick = () => setRange(b.dataset.r));
+    `<button class="${l === rangeLabel && !zoom ? 'on' : ''} ${RANGES.includes(l) ? '' : 'temp'}" data-r="${l}"
+      ${RANGES.includes(l) ? '' : 'title="not in your list: ⚙ to keep it"'}>${l}</button>`).join('') +
+    (zoom ? `<button class="on temp" data-z style="white-space:nowrap" title="zoomed: click to go back to ${rangeLabel} (Esc)">${curR().label} ×</button>` : '');
+  $('rangeBtns').querySelectorAll('button').forEach(b => b.onclick = () => b.dataset.r ? setRange(b.dataset.r) : zoomOff());
   const box = $('ranges'), on = $('rangeBtns').querySelector('.on');     // on a phone the row scrolls: keep the chosen one in sight
   if (on && box.scrollWidth > box.clientWidth) {
     const b = box.getBoundingClientRect(), o = on.getBoundingClientRect();
@@ -450,7 +454,16 @@ function buildRanges() {
     if (o.left < b.left || o.right > right) box.scrollLeft += (o.left + o.right - b.left - right) / 2;
   }
 }
+function zoomOff() {             // back to the chosen range, where it was
+  if (!zoom) return;
+  viewEnd = zoom.back; zoom = null; buildRanges(); draw();
+}
 function setRange(l) {
+  if (zoom) {
+    zoom = null;
+    const a = allPoints();       // the last session's Day is the live one
+    if (l === 'Day' && viewEnd != null && a.length && viewEnd >= a[sessionBounds(a, a.length - 1)[0]][0]) viewEnd = null;
+  }
   rangeLabel = l; buildRanges(); draw(); navRender();
   if (SYM) history.replaceState(null, '', `index.html?s=${SYM}&r=${l}`);
 }
@@ -533,7 +546,7 @@ const lastAtOrBefore = (a, t) => { let lo = -1, hi = a.length - 1; while (lo < h
 // ---------------------------------------------------------------- opens and closes: only the first and last 20 minutes of each session
 const EDGE = 20, FOLD = 2, EDGE_W = 2 * EDGE + 2 * FOLD;     // minutes shown at each end, the gap drawn after each, a session's width
 let showEdges = localStorage.getItem('stockwatch.edges') === 'on';
-const edgeRange = () => { const r = parseRange(rangeLabel); return !r || r.day || r.minutes >= 1440; };   // shorter ranges have no whole session to fold
+const edgeRange = () => { const r = curR(); return zoom && zoom.edge || !r || r.day || r.minutes >= 1440; };   // shorter ranges have no whole session to fold
 const edgesOn = () => showEdges && !ALLDAY && edgeRange();
 function edgeOf(t) {             // 0: in the first minutes, 1: in the last ones, null: neither
   const [o, c] = regWin(t, false);
@@ -551,21 +564,29 @@ function edgePoints(src) {       // the prices of src in those minutes. Days sto
 }
 const viewPoints = () => edgesOn() ? edgePoints(allPoints()) : allPoints();
 // Where times go on the x axis: minutes, with every session as wide as the others and the hidden hours folded away.
-function edgeLayout(pts) {
-  const wins = [];
-  for (const p of pts) { const w = regWin(p[0]); if (!wins.length || wins[wins.length - 1][0] !== w[0]) wins.push(w); }
-  const v = t => {
+// all: every price of the view's kind, to know the sessions just before and after those of pts (a zoomed view can end between two).
+function edgeLayout(pts, all) {
+  const winsOf = q => { const out = []; for (const p of q) { const w = regWin(p[0]); if (!out.length || out[out.length - 1][0] !== w[0]) out.push(w); } return out; };
+  const wins = winsOf(pts), every = all ? winsOf(all) : wins;
+  const k0 = wins.length ? every.findIndex(w => w[0] === wins[0][0]) : 0, before = every[k0 - 1], after = every[k0 + wins.length];
+  const v = t => {                 // hidden hours are squeezed into the gaps
     const k = lastAtOrBefore(wins, t);
-    if (k < 0) return 0;
-    const [o, c] = wins[k], a = (t - o) / 60000, z = (c - t) / 60000;
-    return k * EDGE_W + (a <= EDGE ? a : z > EDGE ? EDGE + FOLD / 2 : 2 * EDGE + FOLD - Math.max(0, z));
+    if (k < 0) return before ? -FOLD * Math.min(1, (wins[0][0] - t) / (wins[0][0] - before[1])) : 0;
+    const [o, c] = wins[k], E = EDGE * 60000, next = wins[k + 1] || after;
+    return k * EDGE_W + (t <= o + E ? (t - o) / 60000 : t < c - E ? EDGE + FOLD * (t - o - E) / (c - o - 2 * E)
+      : t <= c ? 2 * EDGE + FOLD - (c - t) / 60000 : 2 * EDGE + FOLD + (next ? FOLD * Math.min(1, (t - c) / (next[0] - c)) : 0));
+  };
+  const time = x => {              // the reverse of v
+    const k = Math.max(0, Math.min(wins.length - 1, Math.floor(x / EDGE_W))), m = x - k * EDGE_W, [o, c] = wins[k], E = EDGE * 60000, next = wins[k + 1] || after;
+    return m < 0 ? before ? o + m / FOLD * (o - before[1]) : o : m <= EDGE ? o + m * 60000 : m < EDGE + FOLD ? o + E + (m - EDGE) / FOLD * (c - o - 2 * E)
+      : m <= 2 * EDGE + FOLD ? c - (2 * EDGE + FOLD - m) * 60000 : next ? c + (m - 2 * EDGE - FOLD) / FOLD * (next[0] - c) : c;
   };
   const at = x => {                // the time at x, null inside a gap
     const w = wins[Math.floor(x / EDGE_W)], m = x - Math.floor(x / EDGE_W) * EDGE_W;
     return !w ? null : m <= EDGE ? w[0] + m * 60000 : m >= EDGE + FOLD && m <= 2 * EDGE + FOLD ? w[1] - (2 * EDGE + FOLD - m) * 60000 : null;
   };
   const shown = t => edgeOf(t) != null && wins.some(w => w[0] === regWin(t)[0]);
-  return {wins, v, at, shown};
+  return {wins, v, at, time, shown};
 }
 // How far the price moved in the first (side 0) or last (1) minutes of session w = [open, close]: from the official open,
 // or to the official close, where they are known (the first stored price can be a minute late); null: no prices there.
@@ -601,7 +622,7 @@ function sessionBounds(a, i) {   // a session is a run of prices without a gap o
 }
 function step(dir) {
   if (!D) return;
-  const r = parseRange(rangeLabel), a = viewPoints();
+  const r = curR(), a = viewPoints();
   if (a.length < 2) return;
   const tEnd = a[a.length - 1][0];
   let E = viewEnd ?? tEnd;
@@ -631,7 +652,7 @@ function openJump() {
   if (!D) return;
   const a = viewPoints();
   if (a.length < 2) return toast('No prices stored yet.');
-  const r = parseRange(rangeLabel) || {day: true}, tEnd = a[a.length - 1][0], E0 = viewEnd ?? tEnd;
+  const r = curR() || {day: true}, tEnd = a[a.length - 1][0], E0 = viewEnd ?? tEnd;
   const pad = v => String(v).padStart(2, '0'), d0 = new Date(E0);
   const first = nyDay(a[0][0]), last = nyDay(tEnd);
   modal(`<h3>Jump to a date · ${SYM}</h3>
@@ -641,7 +662,7 @@ function openJump() {
     <input id="jTime" type="time" value="" placeholder="${pad(d0.getHours())}:${pad(d0.getMinutes())}" style="width:140px"
       ${r.day ? 'disabled title="Day always shows the whole session"' : ''}>
     <div class="hint">Prices are stored from ${first} to ${last}.
-      ${r.day ? 'Day shows that date’s whole session.' : `The ${rangeLabel} view ends at that time; with no time, at the end of that day.`}
+      ${r.day ? 'Day shows that date’s whole session.' : `The ${r.label} view ends at that time; with no time, at the end of that day.`}
       Enter jumps · Esc cancels · ${'<kbd>g</kbd><kbd>l</kbd>'} goes back to live</div>
     <div class="err"></div>
     <div class="btns"><button data-cancel>Cancel</button><button class="primary" data-ok>Jump</button></div>`,
@@ -662,7 +683,7 @@ function openJump() {
 // slide the window by ms (negative = back in time), skipping over nights and weekends with no prices
 function pan(ms) {
   if (!D || !ms) return;
-  const r = parseRange(rangeLabel), a = viewPoints();
+  const r = curR(), a = viewPoints();
   if (!r || r.day || a.length < 2) return;
   const R = r.minutes * 60000, tEnd = a[a.length - 1][0];
   let E = (viewEnd ?? tEnd) + ms;
@@ -681,16 +702,92 @@ function pan(ms) {
   if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = 0; draw(); });
 }
 let panRaf = 0, wheelAcc = 0, wheelAt = 0;
+// ---------------------------------------------------------------- zoom: scrolling up or down (or pinching) shows less or more time around the pointer
+let zoomAcc = 0, zoomRaf = 0, zoomX = 0, wheelMode = null, wheelLast = 0;
+const GAP = 3 * 3600000, DAY_MS = 86400000;
+function hasGap(a, t0, t1) {     // a night or a weekend between two prices of t0..t1
+  for (let i = lastAtOrBefore(a, t0 - 1) + 2; i < a.length && a[i][0] <= t1; i++) if (a[i][0] - a[i - 1][0] >= GAP) return true;
+  return false;
+}
+let zoomAnchor = null;           // what is kept in place through a gesture: {px, t}
+function zoomTo(t0, t1, tEnd) {
+  const edge = edgesOn();
+  if (!zoom) zoom = {back: viewEnd};
+  zoom.edge = edge;                // stay in that view however close
+  zoom.minutes = (t1 - t0 + 1) / 60000;
+  viewEnd = t1 >= tEnd - 1 ? null : t1;
+  buildRanges(); draw();
+}
+// Show k times the time shown now, keeping what is at px where it is. False: too small a change to show, try again with more.
+function zoomAt(px, k) {
+  const a = viewPoints();
+  if (!SC || a.length < 3) return true;
+  if (viewEnd == null && px > SC.L + SC.pw * .98) px = SC.L + SC.pw;      // at the latest price: stay live
+  const f = Math.max(0, Math.min(1, (px - SC.L) / SC.pw)), t = zoomAnchor && Math.abs(zoomAnchor.px - px) < 3 ? zoomAnchor.t : SC.exactAt(SC.L + f * SC.pw), tEnd = a[a.length - 1][0];
+  const same = (t0, t1) => t0 === SC.t0 && t1 === SC.t1;
+  const few = (t0, t1) => k < 1 && (t1 - t0 < 60000 || lastAtOrBefore(a, t1) - lastAtOrBefore(a, t0 - 1) < 4);     // nothing more to see closer
+  if (edgesOn()) {               // the axis counts the minutes shown, whatever the session
+    const lay = edgeLayout(a), len = (lay.v(SC.t1) - lay.v(SC.t0)) * k, last = lay.v(tEnd);
+    let v0 = lay.v(t) - f * len, v1 = v0 + len;
+    if (v1 > last) { v0 -= v1 - last; v1 = last; }
+    if (v0 < 0) { v1 = Math.min(last, v1 - v0); v0 = 0; }
+    const w = [lay.time(v0), Math.min(tEnd, lay.time(v1))];
+    if (!few(...w)) { zoomTo(...w, tEnd); hold(px, t); }
+    return true;
+  }
+  const run = u => {             // the stretch without gaps around u: [from, to] as indices
+    let s = Math.max(0, lastAtOrBefore(a, u)), e;
+    if (s < a.length - 1 && Math.abs(a[s + 1][0] - u) < Math.abs(a[s][0] - u)) s++;
+    e = s;
+    while (s > 0 && a[s][0] - a[s - 1][0] < GAP) s--;
+    while (e < a.length - 1 && a[e + 1][0] - a[e][0] < GAP) e++;
+    return [s, e];
+  };
+  const linear = (len, fit) => { // real time on the axis; null when that would leave the session (fit: push it inside instead)
+    if (len >= DAY_MS - 1) return null;
+    const [s, e] = run(t), from = a[s][0], to = a[e][0];
+    let t0 = t - f * len, t1 = t0 + len;
+    if (t1 > to && (fit || e === a.length - 1)) { t0 -= t1 - to; t1 = to; }
+    if (t0 < from && (fit || s === 0)) { t1 = Math.min(to, t1 + from - t0); t0 = from; }
+    return t0 < from || t1 > to ? null : [t0, t1];
+  };
+  let w = SC.multi ? null : linear((SC.t1 - SC.t0) * k);
+  if (!w) {                      // over several sessions the axis counts prices, one per minute
+    const m = minPoints(a), i0 = lastAtOrBefore(m, SC.t0 - 1) + 1, i1 = lastAtOrBefore(m, SC.t1), len = Math.min(m.length - 1, Math.max(2, (i1 - i0) * k));
+    let it = Math.max(0, lastAtOrBefore(m, t));
+    if (it < m.length - 1 && Math.abs(m[it + 1][0] - t) < Math.abs(m[it][0] - t)) it++;
+    const b0 = Math.max(0, Math.min(m.length - 1 - len, it - f * len)), j0 = Math.round(b0), j1 = Math.min(m.length - 1, Math.round(b0 + len));
+    w = [m[j0][0], m[j1][0]];
+    if (same(...w)) return false;
+    if (w[1] - w[0] < DAY_MS - 1 && !hasGap(a, ...w)) w = linear(w[1] - w[0], true) || w;
+  }
+  if (!few(...w)) { zoomTo(...w, tEnd); hold(px, t); }
+  return true;
+}
+function hold(px, t) {           // keep t under the pointer, unless the end of the data has pushed it away
+  const tol = 6 + (SC && SC.multi && !edgesOn() ? 1.5 * SC.pw / SC.n : 0);
+  zoomAnchor = SC && Math.abs(SC.tx(t) - px) <= tol ? {px, t} : null;
+}
 cv.addEventListener('wheel', e => {
-  if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;   // vertical scrolling: leave it to the page
   e.preventDefault();
-  const r = parseRange(rangeLabel);
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1, now = Date.now();
+  // a gesture stays what it began as, so that a sideways swipe never zooms a little on the way
+  if (now - wheelLast > 200) { wheelMode = null; zoomAcc = 0; zoomAnchor = null; }
+  wheelLast = now;
+  if (!wheelMode) wheelMode = e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) ? 'zoom' : 'pan';      // ctrl: how browsers report a pinch
+  if (wheelMode === 'zoom') {
+    zoomAcc += Math.max(-150, Math.min(150, e.deltaY * unit)) * (e.ctrlKey ? .01 : .0025);
+    zoomX = e.offsetX;
+    if (!zoomRaf) zoomRaf = requestAnimationFrame(() => { zoomRaf = 0; if (zoomAcc && zoomAt(zoomX, Math.exp(Math.max(-1, Math.min(1, zoomAcc))))) zoomAcc = 0; });
+    return;
+  }
+  const r = curR();
   if (!r) return;
-  const px = e.deltaMode === 1 ? e.deltaX * 16 : e.deltaMode === 2 ? e.deltaX * 400 : e.deltaX;
+  const px = e.deltaX * unit;
   if (r.day) {                     // one session per screen: a long swipe turns the page
-    if (Date.now() - wheelAt > 400) wheelAcc = 0;
-    wheelAt = Date.now(); wheelAcc += px;
-    if (Math.abs(wheelAcc) >= 120) { const d = Math.sign(wheelAcc); wheelAcc = 0; wheelAt = Date.now() + 600; step(d); }
+    if (now - wheelAt > 400) wheelAcc = 0;
+    wheelAt = now; wheelAcc += px;
+    if (Math.abs(wheelAcc) >= 120) { const d = Math.sign(wheelAcc); wheelAcc = 0; wheelAt = now + 600; step(d); }
     return;
   }
   pan(px / ((SC && SC.pw) || cv.clientWidth || 800) * r.minutes * 60000);
@@ -752,7 +849,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'd') { e.preventDefault(); openJump(); return; }
   if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     e.preventDefault();
-    const dir = e.key === 'ArrowLeft' ? -1 : 1, r = parseRange(rangeLabel);
+    const dir = e.key === 'ArrowLeft' ? -1 : 1, r = curR();
     if (e.shiftKey || !r || r.day) return step(dir);           // a whole period
     return pan(dir * r.minutes * 60000 / 10);                   // a tenth of the range
   }
@@ -770,6 +867,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && addMode) { setAddMode(false); return; }
   if (e.key === 'Escape' && sel) { sel = null; saveSel(); draw(); return; }
+  if (e.key === 'Escape' && zoom) { zoomOff(); return; }
   if (e.key === '@' || e.key === '#') {                    // shorter / longer range, stops at the ends
     const list = rangeList(), i = list.indexOf(rangeLabel);
     const j = Math.max(0, Math.min(list.length - 1, i + (e.key === '#' ? 1 : -1)));
@@ -961,7 +1059,7 @@ cv.addEventListener('touchmove', e => {
     if (Math.abs(x - tc.x0) >= 4) tc.moved = true;
     sel.t1 = timeAtX(x); draw();
   } else if (tc.mode === 'pan') {
-    const r = parseRange(rangeLabel);
+    const r = curR();
     if (r && r.day) {                      // one session per screen: a swipe turns the page
       if (Math.abs(x - tc.x0) > 60) { tc.mode = 'done'; step(x > tc.x0 ? -1 : 1); }
     } else if (r) pan(-dx / SC.pw * r.minutes * 60000);
@@ -1190,6 +1288,7 @@ function showHelp() {
     <tr><td>${k('#')} ${k('@')}</td><td>longer / shorter range</td></tr>
     <tr><td>${k('g', 'p')} ${k('g', 'n')}</td><td>previous / next period of the current range (look back in history)</td></tr>
     <tr><td>${k('←')} ${k('→')}</td><td>move back / forward a tenth of the range (a whole day on Day); with Shift, a whole period</td></tr>
+    <tr><td>scroll up / down</td><td>on a touchpad or with the wheel (or pinch): zoom in / out around the pointer; Esc or the dashed button beside the ranges goes back to the range</td></tr>
     <tr><td>swipe sideways</td><td>on a touchpad, drag the chart back and forward in time</td></tr>
     <tr><td>on a phone</td><td>drag to move in time · hold, then drag, to measure · tap to read a price · tap twice to add a marker · hold the price axis, slide and let go to set an alarm · pinch for a shorter or longer range</td></tr>
     <tr><td>${k('g', 'l')}</td><td>back to live</td></tr>
@@ -1203,7 +1302,7 @@ function showHelp() {
     <tr><td>${k('s')} or dy/dx</td><td>show / hide the slope of the price under the chart: how fast it rises (green) or falls (red), smoothed over the time written on it</td></tr>
     <tr><td>${k('c')} or d²y/dx²</td><td>show / hide the second derivative: green where the slope is growing (a rise speeding up, or a fall slowing down), red where it is shrinking (a rise slowing down, or a fall speeding up)</td></tr>
     <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
-    <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection</td></tr>
+    <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection, undo the zoom</td></tr>
     <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
     <tr><td>drag</td><td>select a stretch of the line: change, time, high and low</td></tr>
     <tr><td>⚙</td><td>add or remove ranges (2h, 3d, 3mo…) and set how much history is kept</td></tr>
@@ -1463,10 +1562,10 @@ const volAt = t => { const rows = volRates(), i = lastAtOrBefore(rows, t); retur
 let waveCache = {key: '', src: null, w: null};
 // Heights (0 to VOL_TOP) every few pixels of the view. Up to the level that 97% of the view stays under, height is
 // in proportion to volume; the opening and closing rush, up to 90 times a normal minute, is squeezed into what is left.
-function volWave(pts, multi, live, xOf, L, pw, edge) {
-  const src = volRates(), n = pts.length, key = `${n}-${pts[0][0]}-${pts[n - 1][0]}-${multi}-${live}-${pw}-${showExt}-${!!edge}`;
+function volWave(pts, multi, live, xOf, L, pw, edge, win) {
+  const src = volRates(), n = pts.length, key = `${n}-${pts[0][0]}-${pts[n - 1][0]}-${multi}-${live}-${pw}-${showExt}-${!!edge}-${win}`;
   if (waveCache.key === key && waveCache.src === src) return waveCache.w;
-  const STEP = 3, K = Math.ceil(pw / STEP), v = new Float64Array(K), t0 = pts[0][0], t1 = pts[n - 1][0];
+  const STEP = 3, K = Math.ceil(pw / STEP), v = new Float64Array(K), [t0, t1] = win || [pts[0][0], pts[n - 1][0]];
   let end = src.length, xEnd = L + pw;
   // live: the bar of the current minute is still growing, and nothing is known after it yet: the wave stops before it
   if (live && end && t1 >= src[end - 1][0] && !extKind(t1)) { end--; xEnd = xOf(src[end][0]); }
@@ -1633,24 +1732,24 @@ function sessionOC(day, pts) {   // official open/close (Yahoo daily) of a sessi
 }
 
 let minsCache = {key: '', pts: []};
+function minPoints(a) {          // one price per minute, like the older days
+  const key = `${a.length}-${a.length ? a[a.length - 1][0] : 0}`;
+  if (minsCache.key !== key) {
+    const m = []; let lastMin = -1;
+    for (const p of a) { const mm = Math.floor(p[0] / 60000); if (mm === lastMin) m[m.length - 1] = p; else m.push(p); lastMin = mm; }
+    minsCache = {key, pts: m};
+  }
+  return minsCache.pts;
+}
 function series() {
   // intraday ranges: real time on x. ranges of a day or more: 1-minute bars side by side,
   // so nights and weekends take no space. viewEnd moves the window back into history.
-  const r = parseRange(rangeLabel) || parseRange('Day');
+  const r = curR() || parseRange('Day');
   const a = viewPoints(), edges = edgesOn();
   const tEnd = a.length ? a[a.length - 1][0] : Date.now();
   const E = viewEnd ?? tEnd, live = viewEnd == null;
-  const multi = !r.day && r.minutes >= 1440;
-  let src = a;
-  if (multi && !edges) {          // today's prices one per minute, like the older days
-    const key = `${a.length}-${tEnd}`;
-    if (minsCache.key !== key) {
-      const m = []; let lastMin = -1;
-      for (const p of a) { const mm = Math.floor(p[0] / 60000); if (mm === lastMin) m[m.length - 1] = p; else m.push(p); lastMin = mm; }
-      minsCache = {key, pts: m};
-    }
-    src = minsCache.pts;
-  }
+  const multi = !r.day && (r.minutes >= 1440 || !!zoom && !edges && hasGap(a, E - r.minutes * 60000 + 1, E));     // zoomed over a night: no empty hours
+  const src = multi && !edges ? minPoints(a) : a;
   let pts;
   if (r.day) {
     const i = lastAtOrBefore(src, E);
@@ -1661,15 +1760,16 @@ function series() {
     pts = src.slice(lastAtOrBefore(src, E - R) + 1, lastAtOrBefore(src, E) + 1);
   }
   if (pts.length < 2) pts = src.slice(Math.max(0, lastAtOrBefore(src, E) - 1), lastAtOrBefore(src, E) + 1);
+  const win = zoom && (edges || !multi) ? [E - r.minutes * 60000 + 1, E] : null;      // zoomed: exactly that time, whether or not a price falls on its ends
   if (edges) {
     if (multi) { const m = []; for (const p of pts) { if (m.length && Math.floor(m[m.length - 1][0] / 60000) === Math.floor(p[0] / 60000)) m[m.length - 1] = p; else m.push(p); } pts = m; }
-    const edge = edgeLayout(pts), all = allPoints();
+    const edge = edgeLayout(pts, zoom && a), all = allPoints();
     // some days of the time shown have only hourly prices
     edge.cut = multi && a.length > 0 && all[0][0] < a[0][0] - 86400000 && E - r.minutes * 60000 < regWin(a[0][0])[0] - 86400000;
-    return {pts, vx: pts.map(p => edge.v(p[0])), multi: true, r, live, edge,
+    return {pts, vx: pts.map(p => edge.v(p[0])), multi: true, r, live, edge, win,
             today: live && r.day && pts.length > 0 && nyDay(pts[pts.length - 1][0]) === D.session};
   }
-  return {pts, vx: multi ? pts.map((p, i) => i) : pts.map(p => p[0]), multi, r, live, today: live && r.day};
+  return {pts, vx: multi ? pts.map((p, i) => i) : pts.map(p => p[0]), multi, r, live, win, today: live && r.day};
 }
 
 let histSig = '';
@@ -1744,7 +1844,7 @@ function draw() {
   renderMA();
   $('edgeBtn').classList.toggle('on', edgesOn()); $('edgeBtn').setAttribute('aria-pressed', edgesOn());
 
-  const {pts, vx, multi, r, live: atLive, today, edge} = series();     // edge: only opens and closes are shown
+  const {pts, vx, multi, r, live: atLive, today, edge, win} = series();     // edge: only opens and closes are shown
   const n = pts.length;
   if (edge && n < 2) {
     SC = null; MK = []; tip.style.display = 'none';
@@ -1754,7 +1854,7 @@ function draw() {
   }
   histNote(atLive, pts, multi);
   if (n < 2) return;
-  const v0 = vx[0], v1 = Math.max(vx[n - 1], v0 + 1);
+  const v0 = win ? edge ? edge.v(win[0]) : win[0] : vx[0], v1 = win ? edge ? edge.v(win[1]) : win[1] : Math.max(vx[n - 1], v0 + 1);
 
   let lo = Infinity, hi = -Infinity;
   for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
@@ -1823,7 +1923,7 @@ function draw() {
   const tAt = px => { const vv = v0 + (px - L) / pw * (v1 - v0);
                       return multi ? pts[iAt(vv)][0] : vv; };
   const pointAt = px => { const t = tAt(px); return pts[near(t)]; };
-  SC = {lo, hi, T, ph, L, pw, R, tAt, pointAt};
+  SC = {lo, hi, T, ph, L, pw, R, tAt, pointAt, multi, n, tx, exactAt: px => edge ? edge.time(v0 + (px - L) / pw * (v1 - v0)) : tAt(px), t0: win ? win[0] : pts[0][0], t1: win ? win[1] : pts[n - 1][0]};
 
   ctx.font = '12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
   const raw = (hi - lo) / 8, mag = 10 ** Math.floor(Math.log10(raw));
@@ -1846,7 +1946,7 @@ function draw() {
   };
   let moves = [], movesUp = false, movesH = 0;     // opens and closes: the change over each, at the bottom; upright when they are narrow
   if (edge) {
-    const px1 = pw / (v1 - v0);    // pixels per minute
+    const px1 = pw / (v1 - v0), one = r.day || zoom && edge.wins.length <= 2;    // pixels per minute; few enough sessions to show the time
     ctx.font = 'bold 12px system-ui, sans-serif';
     edge.wins.forEach((w, k) => [0, 1].forEach(side => {
       const from = k * EDGE_W + side * (EDGE + FOLD), x0 = Math.max(L, x(from)), x1 = Math.min(L + pw, x(from + EDGE)), d = x1 > x0 ? edgeMove(w, side) : null;
@@ -1864,15 +1964,15 @@ function draw() {
         const from = k * EDGE_W + side * (EDGE + FOLD), x0 = Math.max(L, x(from)), x1 = Math.min(L + pw, x(from + EDGE));
         if (x1 <= x0) continue;
         ctx.fillStyle = col + '14'; ctx.fillRect(x0, T, x1 - x0, ph);
-        if (!r.day) continue;
-        const every = [5, 10, 20].find(m => m * px1 > 50) || 20;
+        if (!one) continue;
+        const every = (zoom ? [1, 2, 5, 10, 20] : [5, 10, 20]).find(m => m * px1 > 50) || 20;
         for (let m = 0; m <= EDGE; m += every) if (from + m >= v0 && from + m <= v1) vline(x(from + m), hhmm((side ? c - EDGE * 60000 : o) + m * 60000));
         ctx.font = '11px system-ui, sans-serif';
         if (x1 - x0 > ctx.measureText(name).width + 10) { ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(name, x0 + 5, T + 4); }
         ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'center';
       }
     });
-    if (!r.day) {
+    if (!one) {
       let lastLabelX = -1e9;
       edge.wins.forEach(([o], k) => {
         const px = Math.max(L, x(k * EDGE_W)), next = k + 1 < edge.wins.length ? x((k + 1) * EDGE_W) : 1e9;
@@ -1894,7 +1994,7 @@ function draw() {
     }
   } else {
     const spanMin = (v1 - v0) / 60000;
-    const tStep = [1, 2, 5, 10, 15, 30, 60, 120].find(s => spanMin / s <= 9) * 60000;
+    const tStep = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240].find(s => spanMin / s <= 9) * 60000;
     for (let t = Math.ceil(v0 / tStep) * tStep; t <= v1; t += tStep) vline(x(t), hhmm(t));
   }
 
@@ -1902,7 +2002,7 @@ function draw() {
   {
     const runs = []; let s0 = 0;
     for (let i = 1; i <= n; i++) if (i === n || (edge ? regWin(pts[i][0])[0] !== regWin(pts[i - 1][0])[0] : pts[i][0] - pts[i - 1][0] >= 3 * 3600000)
-                                    || (ALLDAY && nyDay(pts[i][0]) !== nyDay(pts[i - 1][0]))) { runs.push([s0, i - 1]); s0 = i; }
+                                    || (ALLDAY && regWin(pts[i][0])[0] !== regWin(pts[i - 1][0])[0])) { runs.push([s0, i - 1]); s0 = i; }
     const lastLab = {open: -1e9, close: -1e9};
     const vmark = (px, color, kind, label) => {
       if (px < L - 1 || px > L + pw + 1) return;
@@ -1972,7 +2072,7 @@ function draw() {
   const grad = ctx.createLinearGradient(0, T, 0, T + ph);
   grad.addColorStop(0, col + '40'); grad.addColorStop(1, col + '00');
   ctx.save(); ctx.beginPath(); ctx.rect(L, T - 4, pw + 4, ph + 8); ctx.clip();   // stretched prices stay inside the chart
-  const wave = showVol && volWave(pts, multi, atLive && live, t => edge ? x(edge.v(t)) : multi ? xi(Math.min(n - 1, Math.max(0, lastAtOrBefore(pts, t - 1) + 1))) : x(t), L, pw, edge);
+  const wave = showVol && volWave(pts, multi, atLive && live, t => edge ? x(edge.v(t)) : multi ? xi(Math.min(n - 1, Math.max(0, lastAtOrBefore(pts, t - 1) + 1))) : x(t), L, pw, edge, win);
   if (wave) {                      // behind the price; its height is a share of the chart's, whatever the price scale
     const X = k => Math.min(L + pw, L + (k + .5) * wave.step), Y = k => T + ph * (1 - wave.h[k]);
     ctx.fillStyle = VOL_COL + '38'; ctx.strokeStyle = VOL_COL + 'c0'; ctx.lineWidth = 1.2; ctx.lineJoin = 'round';

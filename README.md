@@ -55,6 +55,11 @@ is growing (a rise speeding up, or a fall slowing down), red where it is shrinki
 It is the bend of the parabola that best fits the prices around each moment, over twice the slope's time, as bends are harder to
 tell from noise. It is in dollars per minute², hour² or day²: by how much the slope changes each minute, hour or day.
 
+Scrolling up or down over the chart (two fingers on a touchpad, or the wheel; pinching too) zooms in and out in time around
+the pointer, from about a minute to all that is stored. Zooming out of a day brings in the sessions next to it, without the
+empty hours between. The dashed button beside the ranges says how much time is shown; clicking it, or Esc, goes back to the range.
+Swiping sideways still moves in time.
+
 ## How it works
 
 - One tracker process polls every tracked company in a single request (up to
