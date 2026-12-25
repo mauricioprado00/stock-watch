@@ -55,6 +55,12 @@ is growing (a rise speeding up, or a fall slowing down), red where it is shrinki
 It is the bend of the parabola that best fits the prices around each moment, over twice the slope's time, as bends are harder to
 tell from noise. It is in dollars per minute², hour² or day²: by how much the slope changes each minute, hour or day.
 
+The detail buttons above those two graphs set how much time each value looks at. "zoom", the default, is a share of the time
+shown, so the graphs change as you zoom. 5 seconds to 30 days are fixed: a moment then has the same value at any zoom and range,
+and both graphs use the same time. Up to 2 hours, jumps between sessions never count. Days are trading days one after the other
+(calendar days for crypto), and there the jumps do count, so 2 or 7 days show the trend across them. Shorter shows more and noisier detail. Where prices are
+further apart than that (days before today are stored by the minute), the nearest few are used, and the graph says so.
+
 Scrolling up or down over the chart (two fingers on a touchpad, or the wheel; pinching too) zooms in and out in time around
 the pointer, from about a minute to all that is stored. Zooming out of a day brings in the sessions next to it, without the
 empty hours between. The dashed button beside the ranges says how much time is shown; clicking it, or Esc, goes back to the range.

@@ -90,6 +90,11 @@
   #maBtn { color:var(--fg) !important; }
   #volBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
   #edgeBtn.on { color:#e8d9a4 !important; border-color:#d7c48a !important; background:#d7c48a22 !important; }
+  #gran { position:absolute; left:10px; right:70px; display:none; align-items:center; gap:4px; font-size:12px; color:var(--muted); overflow-x:auto; scrollbar-width:none; }
+  #gran::-webkit-scrollbar { display:none; }
+  #gran button { flex:none; font:inherit; color:var(--muted); background:var(--panel); border:1px solid var(--grid); border-radius:5px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
+  #gran button:hover { color:var(--fg); }
+  #gran button.on { color:#8fe0c8; border-color:#3bceac; background:#3bceac22; }
   #slopeBtn.on, #curveBtn.on { color:#8fe0c8 !important; border-color:#3bceac !important; background:#3bceac22 !important; }
   #maList { display:none; gap:6px; flex-wrap:wrap; padding:0 22px 6px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
   #maList.some { display:flex; }
@@ -209,7 +214,7 @@
     <button id="rangeCfg" title="customize the ranges and how much history is kept">⚙</button></div>
 </header>
 <div id="maList"></div>
-<div id="wrap"><canvas id="c"></canvas><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
+<div id="wrap"><canvas id="c"></canvas><div id="gran" role="group" aria-label="Detail of the graphs below" title="how much time each value of the graphs below looks at: less shows more detail and more noise. zoom: a share of the time shown, so it changes as you zoom"></div><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
@@ -1301,6 +1306,7 @@ function showHelp() {
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
     <tr><td>${k('s')} or dy/dx</td><td>show / hide the slope of the price under the chart: how fast it rises (green) or falls (red), smoothed over the time written on it</td></tr>
     <tr><td>${k('c')} or d²y/dx²</td><td>show / hide the second derivative: green where the slope is growing (a rise speeding up, or a fall slowing down), red where it is shrinking (a rise slowing down, or a fall speeding up)</td></tr>
+    <tr><td>detail: …</td><td>on those two graphs: how much time each value looks at. zoom follows the time shown; 5 s to 30 d stay the same however you zoom; d: trading days, which follow the trend across nights and weekends</td></tr>
     <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
     <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection, undo the zoom</td></tr>
     <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
@@ -1617,48 +1623,97 @@ function setCurve(on) {
 $('curveBtn').onclick = () => setCurve(!showCurve);
 $('curveBtn').classList.toggle('on', showCurve); $('curveBtn').setAttribute('aria-pressed', showCurve);
 let slopeCache = {key: '', s: null}, curveCache = {key: '', s: null};
+// how much time each value looks at, in seconds: 0 follows the zoom, the others stay the same whatever is shown
+const GRANS = [[0, 'zoom'], [5, '5 s'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min'], [600, '10 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 h'], [7200, '2 h'],
+  ...[1, 2, 3, 7, 14, 30].map(d => [d * 86400, `${d} d`])];      // trading days
+let gran = +localStorage.getItem('stockwatch.gran') || 0;
+if (!GRANS.some(g => g[0] === gran)) gran = 0;
+function renderGran() {
+  $('gran').innerHTML = 'detail: ' + GRANS.map(([v, name]) => `<button data-g="${v}" class="${v === gran ? 'on' : ''}" aria-pressed="${v === gran}">${name}</button>`).join('');
+}
+renderGran();
+$('gran').onclick = e => {
+  const b = e.target.closest('button[data-g]'); if (!b) return;
+  gran = +b.dataset.g; localStorage.setItem('stockwatch.gran', gran);
+  $('gran').querySelectorAll('button').forEach(o => { const on = o === b; o.classList.toggle('on', on); o.setAttribute('aria-pressed', on); });
+  draw();
+};
+// The slope (or its change) at pts over a set time. Worked out from every stored price, also those just outside the view,
+// so that a moment has the same value at any zoom and in any range. Where prices are further apart, the nearest ones are used.
+// Days are trading days, one after the other: nights and weekends take no time, but the jumps over them count, as trends run across days.
+let detailSrc = {a: null};
+function fixedDetail(second, pts, unit) {
+  const days = gran >= 86400 ? gran / 86400 : 0, a = days ? minPoints(allPoints()) : allPoints();     // days: one price per minute, so that today's many don't outweigh the rest
+  const pad = days ? (days * 1.5 + 6) * 86400000 : gran * 1000, n = pts.length, v = new Float64Array(n).fill(NaN);
+  const from = Math.max(0, lastAtOrBefore(a, pts[0][0] - pad) - 5), to = lastAtOrBefore(a, pts[n - 1][0] + pad) + 6;
+  if (detailSrc.a !== a || detailSrc.from !== from || detailSrc.to !== to || detailSrc.gran !== gran) {
+    const src = a.slice(from, to), runs = [];
+    let own = null;
+    if (days) {
+      runs.push([0, src.length - 1]); own = new Float64Array(src.length);
+      const ext = !ALLDAY && showExt;
+      for (let i = 0, k = -1, at = null; i < src.length; i++) {        // whole days before, and how far into its own
+        const w = regWin(src[i][0]), o = w[0] - (ext ? 5.5 * 3600000 : 0), c = w[1] + (ext ? 4 * 3600000 : 0);
+        if (w[0] !== at) { at = w[0]; k++; }
+        own[i] = k + Math.max(0, Math.min(1, (src[i][0] - o) / (c - o)));
+      }
+    } else for (let i = 1, s = 0; i <= src.length; i++) if (i === src.length || src[i][0] - src[i - 1][0] >= 3 * 3600000) { runs.push([s, i - 1]); s = i; }
+    detailSrc = {a, from, to, gran, src, runs, own};
+  }
+  const {src, runs, own} = detailSrc, all = (second ? curves : slopes)(src, runs, false, unit, days || gran / 60, own);
+  let max = 0, far = 0;
+  for (let i = 0, j = 0; i < n; i++) {
+    while (j < src.length - 1 && src[j + 1][0] <= pts[i][0]) j++;
+    v[i] = all.v[j]; far += all.far[j];
+    if (Math.abs(v[i]) > max) max = Math.abs(v[i]);
+  }
+  return {v, max, h: gran / 120, far: far > n / 2};
+}
 // The price itself jumps up and down with every trade, so its slope at a moment is that of the straight line that best
 // fits the prices around it (least squares), up to a 50th of the time shown to each side. runs: the stretches [from, to]
 // of pts to follow; nights and other gaps between them don't count, except where `joined` (a month or more).
-function slopes(pts, runs, joined, unit) {
-  const n = pts.length, key = `${n}-${pts[0].join()}-${pts[n - 1].join()}-${runs.length}-${joined}-${unit}`;
+function slopes(pts, runs, joined, unit, set, own) {      // set: minutes each value looks at, instead of a share of the time shown (a hair more, so that rounding never decides on a price right at the end)
+  const n = pts.length, key = `${n}-${pts[0].join()}-${pts[n - 1].join()}-${runs.length}-${joined}-${unit}-${set}`;
   if (slopeCache.key === key) return slopeCache.s;
-  const v = new Float64Array(n).fill(NaN), tau = new Float64Array(n), p0 = pts[0][1];      // tau: minutes of trading
-  for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; tau[i] = tau[i - 1] + (joined && d >= 3 * 3600000 ? 60000 : d) / 60000; }
+  const v = new Float64Array(n).fill(NaN), tau = own || new Float64Array(n), p0 = pts[0][1];      // tau: minutes of trading (own: another measure of time)
+  if (!own) for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; tau[i] = tau[i - 1] + (joined && d >= 3 * 3600000 ? 60000 : d) / 60000; }
   const total = runs.reduce((q, [a, b]) => q + tau[b] - tau[a], 0), want = total / 50;
+  const far = new Uint8Array(n);   // 1 where prices are too far apart for the set time
   let widest = 0, max = 0;
   for (const [a, b] of runs) {
     if (b - a < 2) continue;
     const gaps = []; for (let i = a + 1; i <= b; i++) gaps.push(tau[i] - tau[i - 1]);
-    const len = tau[b] - tau[a], h = Math.max(Math.min(want, len / 2), 3 * gaps.sort((x, y) => x - y)[gaps.length >> 1]);
+    const len = tau[b] - tau[a], h = set ? set / 2 + 1e-6 : Math.max(Math.min(want, len / 2), 3 * gaps.sort((x, y) => x - y)[gaps.length >> 1]);
     widest = Math.max(widest, Math.min(h, len));
     let lo = a, hi = a, m = 0, st = 0, sp = 0, stt = 0, stp = 0;
     const add = (i, k) => { const t = tau[i] - tau[a], q = pts[i][1] - p0; m += k; st += k * t; sp += k * q; stt += k * t * t; stp += k * t * q; };
     for (let i = a; i <= b; i++) {
-      while (hi <= b && tau[hi] <= tau[i] + h) add(hi++, 1);
-      while (tau[lo] < tau[i] - h) add(lo++, -1);
+      while (hi <= b && (tau[hi] <= tau[i] + h || set && hi <= Math.max(i + 1, a + 2))) add(hi++, 1);     // at least the 3 nearest
+      while (tau[lo] < tau[i] - h && !(set && lo >= Math.min(i - 1, b - 2))) add(lo++, -1);
+      if (set && (tau[lo] < tau[i] - h || tau[hi - 1] > tau[i] + h)) far[i] = 1;
       const den = m * stt - st * st;
       if (m < 3 || tau[hi - 1] - tau[lo] < h * .5 || den <= 1e-9 * m * stt) continue;
       v[i] = (m * stp - st * sp) / den * unit;
       max = Math.max(max, Math.abs(v[i]));
     }
   }
-  slopeCache = {key, s: {v, h: widest, max}};
+  slopeCache = {key, s: {v, h: widest, max, far}};
   return slopeCache.s;
 }
 // The second derivative: twice the bend of the parabola that best fits the prices around each moment. It takes twice the
 // time the slope does, as bends show up less over the noise. Same arguments as slopes().
-function curves(pts, runs, joined, unit) {
-  const n = pts.length, key = `${n}-${pts[0].join()}-${pts[n - 1].join()}-${runs.length}-${joined}-${unit}`;
+function curves(pts, runs, joined, unit, set, own) {      // set: minutes each value looks at, instead of a share of the time shown (a hair more, so that rounding never decides on a price right at the end)
+  const n = pts.length, key = `${n}-${pts[0].join()}-${pts[n - 1].join()}-${runs.length}-${joined}-${unit}-${set}`;
   if (curveCache.key === key) return curveCache.s;
-  const v = new Float64Array(n).fill(NaN), tau = new Float64Array(n), p0 = pts[0][1];
-  for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; tau[i] = tau[i - 1] + (joined && d >= 3 * 3600000 ? 60000 : d) / 60000; }
+  const v = new Float64Array(n).fill(NaN), tau = own || new Float64Array(n), p0 = pts[0][1];
+  if (!own) for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; tau[i] = tau[i - 1] + (joined && d >= 3 * 3600000 ? 60000 : d) / 60000; }
   const want = runs.reduce((q, [a, b]) => q + tau[b] - tau[a], 0) / 25;
+  const far = new Uint8Array(n);   // 1 where prices are too far apart for the set time
   let widest = 0, max = 0;
   for (const [a, b] of runs) {
     if (b - a < 3) continue;
     const gaps = []; for (let i = a + 1; i <= b; i++) gaps.push(tau[i] - tau[i - 1]);
-    const len = tau[b] - tau[a], h = Math.max(Math.min(want, len / 2), 4 * gaps.sort((x, y) => x - y)[gaps.length >> 1]);
+    const len = tau[b] - tau[a], h = set ? set / 2 + 1e-6 : Math.max(Math.min(want, len / 2), 4 * gaps.sort((x, y) => x - y)[gaps.length >> 1]);
     widest = Math.max(widest, Math.min(h, len));
     let lo = a, hi = a, at = tau[a], m, s1, s2, s3, s4, q0, q1, q2;    // sums of powers of u, the time from `at` in units of h
     const add = (i, k) => { const u = (tau[i] - at) / h, q = (pts[i][1] - p0) * k, uu = u * u;
@@ -1667,8 +1722,9 @@ function curves(pts, runs, joined, unit) {
     reset();
     for (let i = a; i <= b; i++) {
       if (tau[i] - at > 4 * h) { at = tau[i]; reset(); for (let k = lo; k < hi; k++) add(k, 1); }     // start over near by: far from it, digits get lost
-      while (hi <= b && tau[hi] <= tau[i] + h) add(hi++, 1);
-      while (tau[lo] < tau[i] - h) add(lo++, -1);
+      while (hi <= b && (tau[hi] <= tau[i] + h || set && hi <= Math.max(i + 2, a + 4))) add(hi++, 1);     // at least the 5 nearest
+      while (tau[lo] < tau[i] - h && !(set && lo >= Math.min(i - 2, b - 4))) add(lo++, -1);
+      if (set && (tau[lo] < tau[i] - h || tau[hi - 1] > tau[i] + h)) far[i] = 1;
       if (m < 4 || tau[hi - 1] - tau[lo] < h * .5) continue;
       const c = s1 / m, qm = q0 / m;                                   // the same sums around the middle of the window
       const d2 = s2 - m * c * c, d3 = s3 - 3 * c * s2 + 2 * m * c ** 3, d4 = s4 - 4 * c * s3 + 6 * c * c * s2 - 3 * m * c ** 4;
@@ -1678,7 +1734,7 @@ function curves(pts, runs, joined, unit) {
       max = Math.max(max, Math.abs(v[i]));
     }
   }
-  curveCache = {key, s: {v, h: widest, max}};
+  curveCache = {key, s: {v, h: widest, max, far}};
   return curveCache.s;
 }
 const fmtSlope = (v, max) => { const d = Math.max(2, Math.min(5, max > 0 ? 2 - Math.floor(Math.log10(max)) : 2)), q = +v.toFixed(d);
@@ -1842,6 +1898,7 @@ function draw() {
   ctx.clearRect(0, 0, W, Hh);
   if (!D) return;
   renderMA();
+  $('gran').style.display = 'none';
   $('edgeBtn').classList.toggle('on', edgesOn()); $('edgeBtn').setAttribute('aria-pressed', edgesOn());
 
   const {pts, vx, multi, r, live: atLive, today, edge, win} = series();     // edge: only opens and closes are shown
@@ -1899,8 +1956,8 @@ function draw() {
 
   const L = 10, R = 70, T = 12, B = 26, pw = W - L - R;
   const PN = showSlope + showCurve, SH = PN ? Math.max(40, Math.min(170, Hh * (PN > 1 ? .2 : .26))) : 0;   // the graphs under the chart: how many, their height
-  const ST = Hh - PN * (SH + 4);         // the top of the first
-  const ph = Hh - T - B - PN * (SH + 4);
+  const ST = Hh - PN * (SH + 4), GH = PN ? 25 : 0;         // the top of the first; the row of detail buttons above it
+  const ph = Hh - T - B - PN * (SH + 4) - GH;
   const x = v => L + (v - v0) / (v1 - v0) * pw;
   const y = v => T + (hi - v) / (hi - lo) * ph;
   const xi = i => x(vx[i]);
@@ -2159,6 +2216,7 @@ function draw() {
 
   const subs = [];                 // under the chart: the slope of the price and the slope's own change
   if (PN) {
+    $('gran').style.display = 'flex'; $('gran').style.top = ST - GH + 1 + 'px';
     const joined = multi && !edge && r.minutes >= 43200, gap3 = [];
     if (edge || joined) gap3.push(...runsOf(0, n - 1));
     else { let s0 = 0; for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) { gap3.push([s0, i - 1]); s0 = i; } }
@@ -2168,9 +2226,9 @@ function draw() {
       for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; if (d >= 3 * 3600000) days++; else m += d / 60000; }
       return m / days;
     };
-    const [unit, per] = (r.day ? !!edge : r.minutes <= 240) ? [1, 'minute'] : joined ? [dayLen(), 'day'] : [60, 'hour'];
+    const [unit, per] = gran >= 86400 ? [1, 'day'] : gran ? gran <= 300 ? [1, 'minute'] : [60, 'hour'] : (r.day ? !!edge : r.minutes <= 240) ? [1, 'minute'] : joined ? [dayLen(), 'day'] : [60, 'hour'];
     for (const second of [false, true].filter(k => k ? showCurve : showSlope)) {
-      const top0 = ST + subs.length * (SH + 4), {v, h, max} = (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
+      const top0 = ST + subs.length * (SH + 4), {v, h, max, far} = gran ? fixedDetail(second, pts, unit) : (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
       subs.push({v, max, sy, top: top0, per: `per ${per}${second ? '²' : ''}`});
       ctx.fillStyle = '#14171e'; ctx.fillRect(L, top0, pw, SH);
       ctx.save(); ctx.beginPath(); ctx.rect(L, top0, pw, SH); ctx.clip();
@@ -2180,7 +2238,10 @@ function draw() {
         for (let i = a; i <= b; i++) {
           if (Number.isNaN(v[i])) { g = null; continue; }
           const X = xi(i);
-          if (g && X - g[g.length - 1][0] < .5 && i < b) continue;       // more prices than pixels
+          if (g && X - g[g.length - 1][0] < .5 && i < b) {               // more prices than pixels
+            if (gran && Math.abs(sy(v[i]) - mid) > Math.abs(g[g.length - 1][1] - mid)) g[g.length - 1][1] = sy(v[i]);     // fine detail: keep the peaks
+            continue;
+          }
           if (!g) segs.push(g = []);
           g.push([X, sy(v[i])]);
         }
@@ -2195,7 +2256,7 @@ function draw() {
       ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(L, Math.round(mid) + .5); ctx.lineTo(L + pw, Math.round(mid) + .5); ctx.stroke();
       ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      const hs = h * 2 >= 90 ? `${(h * 2 / 60).toFixed(1)} h` : h * 2 >= 1.5 ? `${Math.round(h * 2)} min` : `${Math.round(h * 120)} s`;
+      const hs = gran ? (gran < 86400 ? GRANS.find(g => g[0] === gran)[1] : `${gran / 86400} ${ALLDAY ? '' : 'trading '}day${gran > 86400 ? 's' : ''}`) + (far === true ? `, or the nearest ${second ? 5 : 3} prices` : '') : h * 2 >= 90 ? `${(h * 2 / 60).toFixed(1)} h` : h * 2 >= 1.5 ? `${Math.round(h * 2)} min` : `${Math.round(h * 120)} s`;
       const name = max ? `${second ? 'change of the slope' : 'slope'} · ${D.currency === 'USD' ? '$' : D.currency || ''} per ${per}${second ? '²' : ''} · over ${hs}` : `${second ? 'change of the slope' : 'slope'}: too few prices here`;
       ctx.fillStyle = '#0f1115d0'; ctx.fillRect(L + 2, top0 + 2, ctx.measureText(name).width + 8, 15);
       ctx.fillStyle = '#8a90a0'; ctx.fillText(name, L + 6, top0 + 4);
