@@ -61,6 +61,19 @@ and both graphs use the same time. Up to 2 hours, jumps between sessions never c
 (calendar days for crypto), and there the jumps do count, so 2 or 7 days show the trend across them. Shorter shows more and noisier detail. Where prices are
 further apart than that (days before today are stored by the minute), the nearest few are used, and the graph says so.
 
+The Trend button (or `t`) adds a third graph: how fast the price was moving over the time *before* each moment, never looking at
+anything later. dy/dx and d²y/dx² look to both sides instead, so they follow a turn sooner but know what came next. It has its
+own buttons, with the same choices. Up to 2 hours, and with "zoom" on less than 30 days, every moment has its value; early in a
+session it reaches into the end of the one before, without the jump between them. Over days there is one value for each trading
+day, in dollars per day, from the days before it and its own first 10 minutes after the open (for crypto, after midnight in New
+York); there the jumps count, and a day has no value until at least half of that time is stored before it. "zoom" on 30 days or
+more works like the days. Prices weigh by the time they stand for, as older days are stored further apart.
+
+The Trend slope button (or `T`) adds the slope of that trend, in a graph of its own, with or without the trend: green where the
+trend is growing (a rise speeding up, or a fall slowing down), red where it is shrinking. It uses the same buttons and never looks
+ahead either: it is the straight line that best fits the trend over the same time back, so with 7 days, the trend of the day and of
+the 7 before it, and with 1 day, the change since the day before. It reaches twice as far back as the trend, so it turns later.
+
 Scrolling up or down over the chart (two fingers on a touchpad, or the wheel; pinching too) zooms in and out in time around
 the pointer, from about a minute to all that is stored. Zooming out of a day brings in the sessions next to it, without the
 empty hours between. The dashed button beside the ranges says how much time is shown; clicking it, or Esc, goes back to the range.

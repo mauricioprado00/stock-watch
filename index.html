@@ -41,6 +41,8 @@
                    padding:4px 10px; border-radius:6px; cursor:pointer; font:inherit; }
   #ranges button.on { color:var(--fg); border-color:var(--line); }
   #ranges button.temp { border-style:dashed; }
+  @media (min-width:701px) and (max-width:1500px) { #ranges { gap:3px; } #ranges button { padding-left:6px !important; padding-right:6px !important; white-space:nowrap; } }     /* all of them in one row */
+  @media (min-width:701px) and (max-width:1230px) { #ranges { flex-wrap:wrap; justify-content:flex-end; } }
   #rangeCfg, #jumpBtn { font-size:15px !important; padding:2px 9px !important; }
   #histnote { position:absolute; top:6px; left:50%; transform:translateX(-50%); display:none; gap:10px; align-items:center;
               background:#2a2112ee; border:1px solid #6b4e1c; color:#f3d9a8; padding:4px 6px 4px 12px; border-radius:8px;
@@ -90,12 +92,12 @@
   #maBtn { color:var(--fg) !important; }
   #volBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
   #edgeBtn.on { color:#e8d9a4 !important; border-color:#d7c48a !important; background:#d7c48a22 !important; }
-  #gran { position:absolute; left:10px; right:70px; display:none; align-items:center; gap:4px; font-size:12px; color:var(--muted); overflow-x:auto; scrollbar-width:none; }
-  #gran::-webkit-scrollbar { display:none; }
-  #gran button { flex:none; font:inherit; color:var(--muted); background:var(--panel); border:1px solid var(--grid); border-radius:5px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
-  #gran button:hover { color:var(--fg); }
-  #gran button.on { color:#8fe0c8; border-color:#3bceac; background:#3bceac22; }
-  #slopeBtn.on, #curveBtn.on { color:#8fe0c8 !important; border-color:#3bceac !important; background:#3bceac22 !important; }
+  #gran, #trendGran { position:absolute; left:10px; right:70px; display:none; align-items:center; gap:4px; font-size:12px; color:var(--muted); white-space:nowrap; overflow-x:auto; scrollbar-width:none; }
+  #gran::-webkit-scrollbar, #trendGran::-webkit-scrollbar { display:none; }
+  #gran button, #trendGran button { flex:none; font:inherit; color:var(--muted); background:var(--panel); border:1px solid var(--grid); border-radius:5px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
+  #gran button:hover, #trendGran button:hover { color:var(--fg); }
+  #gran button.on, #trendGran button.on { color:#8fe0c8; border-color:#3bceac; background:#3bceac22; }
+  #slopeBtn.on, #curveBtn.on, #trendBtn.on, #trendSlopeBtn.on { color:#8fe0c8 !important; border-color:#3bceac !important; background:#3bceac22 !important; }
   #maList { display:none; gap:6px; flex-wrap:wrap; padding:0 22px 6px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
   #maList.some { display:flex; }
   #maList .chip { color:var(--muted); } #maList .chip b { color:var(--fg); font-weight:600; }
@@ -208,17 +210,19 @@
     <button id="volBtn" title="show / hide the wave of the volume behind the price (v)">Vol</button>
     <button id="slopeBtn" title="show / hide the slope of the price under the chart: how fast it rises or falls (s)">dy/dx</button>
     <button id="curveBtn" title="show / hide the second derivative under the chart: whether the slope itself is growing or shrinking (c)">d²y/dx²</button>
+    <button id="trendBtn" title="show / hide the trend under the chart: how fast the price was moving, looking only at the time before (t)">Trend</button>
+    <button id="trendSlopeBtn" title="show / hide the slope of the trend: whether the trend is gaining or losing speed, looking only at the time before (T)">Trend slope</button>
     <button id="edgeBtn" title="only the first and last 20 minutes of each session (o)">Open+close</button>
     <button id="maBtn" title="add a moving average line (m)">MA</button>
     <button id="jumpBtn" title="jump to a date (d)">📅</button>
     <button id="rangeCfg" title="customize the ranges and how much history is kept">⚙</button></div>
 </header>
 <div id="maList"></div>
-<div id="wrap"><canvas id="c"></canvas><div id="gran" role="group" aria-label="Detail of the graphs below" title="how much time each value of the graphs below looks at: less shows more detail and more noise. zoom: a share of the time shown, so it changes as you zoom"></div><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
+<div id="wrap"><canvas id="c"></canvas><div id="gran" role="group" aria-label="Detail of the graphs below" title="how much time each value of the graphs below looks at: less shows more detail and more noise. zoom: a share of the time shown, so it changes as you zoom"></div><div id="trendGran" role="group" aria-label="How far back the trend looks" title="how far back each value of the trend looks; it never looks ahead. zoom: a share of the time shown, so it changes as you zoom. d: that many trading days, one value a day"></div><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
-<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · <kbd>s</kbd> slope, <kbd>c</kbd> its change · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · scroll to zoom · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
+<footer><span id="upd"></span><span class="keys"> · <kbd>/</kbd> find a stock · <kbd>`</kbd> next stock, <kbd>~</kbd> previous · <kbd>#</kbd> longer range, <kbd>@</kbd> shorter · <kbd>a</kbd> add alarm · <kbd>e</kbd> extended hours · <kbd>o</kbd> opens and closes only · <kbd>s</kbd> slope, <kbd>c</kbd> its change, <kbd>t</kbd> trend, <kbd>T</kbd> its slope · click to add a marker · drag to measure · drag the price axis to stretch it (double-click: automatic) · <kbd>g</kbd><kbd>p</kbd> / <kbd>g</kbd><kbd>n</kbd> previous / next period · <kbd>←</kbd> <kbd>→</kbd> or swipe sideways to move · scroll to zoom · <kbd>d</kbd> jump to a date · <kbd>?</kbd> help · </span><span id="stale"></span></footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -863,6 +867,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
   if (e.key === 's') { e.preventDefault(); setSlope(!showSlope); return; }
+  if (e.key === 't') { e.preventDefault(); setTrend(!showTrend); return; }
+  if (e.key === 'T') { e.preventDefault(); setTrendSlope(!showTrendSlope); return; }
   if (e.key === 'c') { e.preventDefault(); setCurve(!showCurve); return; }
   if (e.key === 'o') { e.preventDefault(); setEdges(!edgesOn()); return; }
   if (e.key === 'e') {
@@ -1306,6 +1312,8 @@ function showHelp() {
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
     <tr><td>${k('s')} or dy/dx</td><td>show / hide the slope of the price under the chart: how fast it rises (green) or falls (red), smoothed over the time written on it</td></tr>
     <tr><td>${k('c')} or d²y/dx²</td><td>show / hide the second derivative: green where the slope is growing (a rise speeding up, or a fall slowing down), red where it is shrinking (a rise slowing down, or a fall speeding up)</td></tr>
+    <tr><td>${k('t')} or Trend</td><td>show / hide the trend: how fast the price was moving over the time before each moment, 5 seconds to 30 days. Unlike the two above, it never looks at anything later. Over days there is one value a day, as known 10 minutes after the open</td></tr>
+    <tr><td>${k('T')} or Trend slope</td><td>show / hide the slope of the trend: green where the trend is growing, red where it is shrinking. It looks as far back over the trend as the trend does over the price, and never ahead</td></tr>
     <tr><td>detail: …</td><td>on those two graphs: how much time each value looks at. zoom follows the time shown; 5 s to 30 d stay the same however you zoom; d: trading days, which follow the trend across nights and weekends</td></tr>
     <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
     <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection, undo the zoom</td></tr>
@@ -1700,6 +1708,136 @@ function slopes(pts, runs, joined, unit, set, own) {      // set: minutes each v
   slopeCache = {key, s: {v, h: widest, max, far}};
   return slopeCache.s;
 }
+// ---------------------------------------------------------------- the trend: the slope of the time before, never looking ahead
+// Over days: one value for each trading day, from the prices of the `days` trading days up to 10 minutes after its open, and
+// none later. Nights and weekends take no time, but the jumps over them count. Each price weighs as long as it held, because
+// older days are stored hourly or every 5 minutes and later ones by the minute. Over less than a day: see recent().
+const TREND_KNOWN = 10 * 60000;
+let showTrend = localStorage.getItem('stockwatch.trend') === 'on', trendGran = +(localStorage.getItem('stockwatch.trendgran') ?? 7 * 86400);     // as gran
+if (!GRANS.some(g => g[0] === trendGran)) trendGran = 7 * 86400;
+function setTrend(on) {
+  showTrend = on; localStorage.setItem('stockwatch.trend', on ? 'on' : 'off');
+  $('trendBtn').classList.toggle('on', on); $('trendBtn').setAttribute('aria-pressed', on);
+  draw();
+}
+$('trendBtn').onclick = () => setTrend(!showTrend);
+$('trendBtn').classList.toggle('on', showTrend); $('trendBtn').setAttribute('aria-pressed', showTrend);
+let showTrendSlope = localStorage.getItem('stockwatch.trendslope') === 'on';
+function setTrendSlope(on) {
+  showTrendSlope = on; localStorage.setItem('stockwatch.trendslope', on ? 'on' : 'off');
+  $('trendSlopeBtn').classList.toggle('on', on); $('trendSlopeBtn').setAttribute('aria-pressed', on);
+  draw();
+}
+$('trendSlopeBtn').onclick = () => setTrendSlope(!showTrendSlope);
+$('trendSlopeBtn').classList.toggle('on', showTrendSlope); $('trendSlopeBtn').setAttribute('aria-pressed', showTrendSlope);
+$('trendGran').innerHTML = 'trend over: ' + GRANS.map(([v, name]) => `<button data-g="${v}" class="${v === trendGran ? 'on' : ''}" aria-pressed="${v === trendGran}">${name}</button>`).join('');
+$('trendGran').onclick = e => {
+  const b = e.target.closest('button[data-g]'); if (!b) return;
+  trendGran = +b.dataset.g; localStorage.setItem('stockwatch.trendgran', trendGran);
+  $('trendGran').querySelectorAll('button').forEach(o => { o.classList.toggle('on', o === b); o.setAttribute('aria-pressed', o === b); });
+  draw();
+};
+let trendCache = {a: null};
+// slope: that of the trend itself, the straight line that best fits its values of the day and the `days` before it
+function trend(pts, days, slope) {
+  const a = allPoints(), n = pts.length, v = new Float64Array(n).fill(NaN);
+  if (trendCache.a !== a) {
+    const gaps = dayGaps(a), ext = !ALLDAY && showExt, D = [], at = new Map();       // D: the days, their prices as [days since the first, price, weight, when it was known]
+    let d = null;
+    for (const p of a) {
+      const w = regWin(p[0]);
+      if (!d || d.open !== w[0]) {
+        const o = w[0] - (ext ? 5.5 * 3600000 : 0), c = w[1] + (ext ? 4 * 3600000 : 0), g = gaps.get(w[0]) || 0, k = D.length;
+        d = {open: w[0], k, x: t => k + Math.max(0, Math.min(1, (t - o) / (c - o))), bar: g >= 120000 ? g : 0, q: []};     // bar: a price stored for 5 minutes or an hour is that of its end
+        at.set(w[0], d); D.push(d);
+      }
+      d.q.push([d.x(p[0]), p[1], 0, p[0] + d.bar]);
+    }
+    for (const {q} of D) q.forEach((e, i) => { e[2] = i < q.length - 1 ? q[i + 1][0] - e[0] : i ? q[i - 1][2] : 1 / 390; });
+    trendCache = {a, D, at, done: new Map()};
+  }
+  const {D, at, done} = trendCache;
+  const fit = d => {
+    const known = d.open + TREND_KNOWN, lastD = D[D.length - 1], end = Math.min(d.x(known), lastD.q[lastD.q.length - 1][0]), from = end - days;
+    const use = [];
+    let W = 0, sx = 0, sp = 0;
+    for (let k = Math.max(0, Math.floor(from + 1e-9)); k <= d.k; k++) for (const e of D[k].q) {
+      const [x, p, w, t] = e;
+      if (x < from - 1e-9 || k === d.k && t > known || !(w > 0)) continue;
+      use.push(e); W += w; sx += w * x; sp += w * p;
+    }
+    if (use.length < 4 || use[0][0] > from + days / 2) return NaN;       // less than half of those days stored
+    let xx = 0, xp = 0;
+    for (const [x, p, w] of use) { const u = x - sx / W; xx += w * u * u; xp += w * u * (p - sp / W); }
+    return xx > 0 ? xp / xx : NaN;
+  };
+  const of = d => { const key = days + '-' + d.k; if (!done.has(key)) done.set(key, fit(d)); return done.get(key); };
+  const slopeOf = d => {
+    const back = Math.max(1, Math.round(days)), Y = [];       // [days before, trend]
+    for (let k = Math.max(0, d.k - back); k <= d.k; k++) { const y = of(D[k]); if (!Number.isNaN(y)) Y.push([k - d.k, y]); }
+    if (Y.length < 2 || Y[0][0] > -back / 2 || Y[Y.length - 1][0]) return NaN;       // less than half of them have a trend
+    const mx = Y.reduce((q, e) => q + e[0], 0) / Y.length, my = Y.reduce((q, e) => q + e[1], 0) / Y.length;
+    return Y.reduce((q, e) => q + (e[0] - mx) * (e[1] - my), 0) / Y.reduce((q, e) => q + (e[0] - mx) ** 2, 0);
+  };
+  let max = 0;
+  for (let i = 0, w = null, now = NaN; i < n; i++) {
+    const open = regWin(pts[i][0])[0];
+    if (w !== open) {
+      w = open;
+      now = at.has(w) ? (slope ? slopeOf : of)(at.get(w)) : NaN;
+      if (Math.abs(now) > max) max = Math.abs(now);
+    }
+    v[i] = now;
+  }
+  return {v, max, h: 0};
+}
+// Over less than a day: at each price, the slope of the last `win` minutes of trading up to it. Early in a session that reaches
+// into the end of the one before, with the jump between them taken out. Each price weighs the time since the one before.
+function trailing(T, Q, G, win) {        // the slope of Q over the last `win` minutes, at each of the times T; G: the weights
+  const w = win + 1e-6, most = win / 10, n = T.length, all = new Float64Array(n).fill(NaN), far = new Uint8Array(n);      // most: a price after a long silence doesn't outweigh the others
+  let lo = 0, t0 = 0, q0 = 0, m = 0, st = 0, sq = 0, stt = 0, stq = 0;
+  const add = (i, k) => { const g = k * Math.min(G[i], most), t = T[i] - t0, q = Q[i] - q0; m += g; st += g * t; sq += g * q; stt += g * t * t; stq += g * t * q; };
+  for (let i = 0; i < n; i++) {
+    add(i, 1);
+    while (lo < i - 2 && T[lo] < T[i] - w && T[i] - T[lo + 1] >= win / 2) add(lo++, -1);     // at least the last 3, and half that time
+    if (T[i] - t0 > 3 * win) { t0 = T[i]; q0 = Q[i]; m = st = sq = stt = stq = 0; for (let k = lo; k <= i; k++) add(k, 1); }      // start the sums afresh now and then: keeps them exact
+    if (T[lo] < T[i] - w) far[i] = 1;
+    const den = m * stt - st * st;
+    if (i - lo < 2 || T[i] - T[lo] < win / 2 || !(den > 0)) continue;
+    all[i] = (m * stq - st * sq) / den;
+  }
+  return {all, far};
+}
+let recentCache = {a: null};
+function recent(pts, win, unit, slope) {        // slope: that of the trend itself, worked out from it in the same way
+  const a = allPoints(), n = pts.length, v = new Float64Array(n).fill(NaN);
+  if (recentCache.a !== a) {
+    const T = [0], Q = [0], G = [0], at = new Int32Array(a.length);       // trading minutes, price without the jumps, minutes since the one before; at: which of these each price is
+    for (let i = 1; i < a.length; i++) {
+      const d = a[i][0] - a[i - 1][0], k = T.length - 1;
+      if (d > 0 && d < 3 * 3600000) { T.push(T[k] + d / 60000); Q.push(Q[k] + a[i][1] - a[i - 1][1]); G.push(d / 60000); }
+      else if (d <= 0) Q[k] += a[i][1] - a[i - 1][1];
+      at[i] = T.length - 1;        // the first price of a session tells nothing new yet
+    }
+    if (G.length > 1) G[0] = G[1];
+    recentCache = {a, T, Q, G, at, win: null};
+  }
+  const c = recentCache, {T, Q, G, at} = c;
+  if (c.win !== win) { c.win = win; c.trend = trailing(T, Q, G, win); c.slope = null; }
+  if (slope && !c.slope) {
+    const k = c.trend.all.findIndex(q => !Number.isNaN(q)), all = new Float64Array(T.length).fill(NaN);       // the first moments stored have no trend
+    if (k >= 0) all.set(trailing(T.slice(k), c.trend.all.subarray(k), G.slice(k), win).all, k);
+    c.slope = {all, far: c.trend.far};
+  }
+  const got = slope ? c.slope : c.trend;
+  let max = 0, far = 0;
+  for (let i = 0, j = Math.max(0, lastAtOrBefore(a, pts[0][0])); i < n; i++) {
+    while (j < a.length - 1 && a[j + 1][0] <= pts[i][0]) j++;
+    v[i] = got.all[at[j]] * unit; far += got.far[at[j]];
+    if (Math.abs(v[i]) > max) max = Math.abs(v[i]);
+  }
+  return {v, max, h: win / 2, far: far > n / 2};
+}
 // The second derivative: twice the bend of the parabola that best fits the prices around each moment. It takes twice the
 // time the slope does, as bends show up less over the noise. Same arguments as slopes().
 function curves(pts, runs, joined, unit, set, own) {      // set: minutes each value looks at, instead of a share of the time shown (a hair more, so that rounding never decides on a price right at the end)
@@ -1898,7 +2036,7 @@ function draw() {
   ctx.clearRect(0, 0, W, Hh);
   if (!D) return;
   renderMA();
-  $('gran').style.display = 'none';
+  $('gran').style.display = $('trendGran').style.display = 'none';
   $('edgeBtn').classList.toggle('on', edgesOn()); $('edgeBtn').setAttribute('aria-pressed', edgesOn());
 
   const {pts, vx, multi, r, live: atLive, today, edge, win} = series();     // edge: only opens and closes are shown
@@ -1955,9 +2093,9 @@ function draw() {
   if (yZoom !== 1) { const c = (lo + hi) / 2, h = (hi - lo) / 2 * yZoom; lo = c - h; hi = c + h; }   // dragged on the price axis
 
   const L = 10, R = 70, T = 12, B = 26, pw = W - L - R;
-  const PN = showSlope + showCurve, SH = PN ? Math.max(40, Math.min(170, Hh * (PN > 1 ? .2 : .26))) : 0;   // the graphs under the chart: how many, their height
-  const ST = Hh - PN * (SH + 4), GH = PN ? 25 : 0;         // the top of the first; the row of detail buttons above it
-  const ph = Hh - T - B - PN * (SH + 4) - GH;
+  const PS = showSlope + showCurve, PT = showTrend + showTrendSlope, PN = PS + PT, GH = PS ? 25 : 0, TH = PT ? 25 : 0;     // the graphs under the chart: how many; the rows of buttons above the slopes and above the trend
+  const SH = PN ? Math.max(24, Math.min(Math.max(40, Math.min(170, Hh * [0, .26, .2, .16, .13][PN])), (Hh - T - B - GH - TH - 60) / PN - 4)) : 0;      // their height
+  const ph = Hh - T - B - PN * (SH + 4) - GH - TH, ST = T + ph + B + GH;      // the top of the first
   const x = v => L + (v - v0) / (v1 - v0) * pw;
   const y = v => T + (hi - v) / (hi - lo) * ph;
   const xi = i => x(vx[i]);
@@ -2216,7 +2354,8 @@ function draw() {
 
   const subs = [];                 // under the chart: the slope of the price and the slope's own change
   if (PN) {
-    $('gran').style.display = 'flex'; $('gran').style.top = ST - GH + 1 + 'px';
+    if (PS) { $('gran').style.display = 'flex'; $('gran').style.top = ST - GH + 1 + 'px'; }
+    if (PT) { $('trendGran').style.display = 'flex'; $('trendGran').style.top = Hh - PT * (SH + 4) - TH + 1 + 'px'; }
     const joined = multi && !edge && r.minutes >= 43200, gap3 = [];
     if (edge || joined) gap3.push(...runsOf(0, n - 1));
     else { let s0 = 0; for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) { gap3.push([s0, i - 1]); s0 = i; } }
@@ -2226,10 +2365,20 @@ function draw() {
       for (let i = 1; i < n; i++) { const d = pts[i][0] - pts[i - 1][0]; if (d >= 3 * 3600000) days++; else m += d / 60000; }
       return m / days;
     };
-    const [unit, per] = gran >= 86400 ? [1, 'day'] : gran ? gran <= 300 ? [1, 'minute'] : [60, 'hour'] : (r.day ? !!edge : r.minutes <= 240) ? [1, 'minute'] : joined ? [dayLen(), 'day'] : [60, 'hour'];
-    for (const second of [false, true].filter(k => k ? showCurve : showSlope)) {
-      const top0 = ST + subs.length * (SH + 4), {v, h, max, far} = gran ? fixedDetail(second, pts, unit) : (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
-      subs.push({v, max, sy, top: top0, per: `per ${per}${second ? '²' : ''}`});
+    const unitOf = g => g >= 86400 ? [1, 'day'] : g ? g <= 300 ? [1, 'minute'] : [60, 'hour'] : (r.day ? !!edge : r.minutes <= 240) ? [1, 'minute'] : joined ? [dayLen(), 'day'] : [60, 'hour'];
+    const [unit, per] = unitOf(gran), [tUnit, tPer] = unitOf(trendGran);
+    let tDays = trendGran >= 86400 ? trendGran / 86400 : 0, tWin = trendGran / 60;       // the trend's days, or else minutes
+    if (PT && !trendGran) {         // zoom: a 25th of the time shown, as the slope; in days on a month or more
+      if (joined) tDays = Math.max(1, Math.round(pts.reduce((q, p, i) => q + (!i || regWin(p[0])[0] !== regWin(pts[i - 1][0])[0]), 0) / 2.5) / 10);
+      else {
+        const gaps = []; let total = 0;
+        for (const [a, b] of gap3) for (let i = a + 1; i <= b; i++) { const d = (pts[i][0] - pts[i - 1][0]) / 60000; gaps.push(d); total += d; }
+        tWin = Math.max(total / 25, 6 * (gaps.sort((x, y) => x - y)[gaps.length >> 1] || 0), 1 / 60);
+      }
+    }
+    for (const kind of ['slope', 'curve', 'trend', 'trendSlope'].filter(k => ({slope: showSlope, curve: showCurve, trend: showTrend, trendSlope: showTrendSlope})[k])) {
+      const second = kind === 'curve', ts = kind === 'trendSlope', isTrend = ts || kind === 'trend', top0 = isTrend ? Hh - (ts ? 1 : PT) * (SH + 4) : ST + subs.length * (SH + 4), {v, h, max, far} = isTrend ? tDays ? trend(pts, tDays, ts) : recent(pts, tWin, ts ? tUnit ** 2 : tUnit, ts) : gran ? fixedDetail(second, pts, unit) : (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
+      subs.push({v, max, sy, top: top0, per: isTrend ? `per ${tPer}${ts ? '²' : ''}` : `per ${per}${second ? '²' : ''}`});
       ctx.fillStyle = '#14171e'; ctx.fillRect(L, top0, pw, SH);
       ctx.save(); ctx.beginPath(); ctx.rect(L, top0, pw, SH); ctx.clip();
       const segs = [];               // [x, y] of each unbroken stretch
@@ -2239,7 +2388,7 @@ function draw() {
           if (Number.isNaN(v[i])) { g = null; continue; }
           const X = xi(i);
           if (g && X - g[g.length - 1][0] < .5 && i < b) {               // more prices than pixels
-            if (gran && Math.abs(sy(v[i]) - mid) > Math.abs(g[g.length - 1][1] - mid)) g[g.length - 1][1] = sy(v[i]);     // fine detail: keep the peaks
+            if ((isTrend ? trendGran && !tDays : gran) && Math.abs(sy(v[i]) - mid) > Math.abs(g[g.length - 1][1] - mid)) g[g.length - 1][1] = sy(v[i]);     // fine detail: keep the peaks
             continue;
           }
           if (!g) segs.push(g = []);
@@ -2256,8 +2405,13 @@ function draw() {
       ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(L, Math.round(mid) + .5); ctx.lineTo(L + pw, Math.round(mid) + .5); ctx.stroke();
       ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      const hs = gran ? (gran < 86400 ? GRANS.find(g => g[0] === gran)[1] : `${gran / 86400} ${ALLDAY ? '' : 'trading '}day${gran > 86400 ? 's' : ''}`) + (far === true ? `, or the nearest ${second ? 5 : 3} prices` : '') : h * 2 >= 90 ? `${(h * 2 / 60).toFixed(1)} h` : h * 2 >= 1.5 ? `${Math.round(h * 2)} min` : `${Math.round(h * 120)} s`;
-      const name = max ? `${second ? 'change of the slope' : 'slope'} · ${D.currency === 'USD' ? '$' : D.currency || ''} per ${per}${second ? '²' : ''} · over ${hs}` : `${second ? 'change of the slope' : 'slope'}: too few prices here`;
+      const span = h * 2 >= 90 ? `${(h * 2 / 60).toFixed(1)} h` : h * 2 >= 1.5 ? `${Math.round(h * 2)} min` : `${Math.round(h * 120)} s`;
+      const hs = gran ? (gran < 86400 ? GRANS.find(g => g[0] === gran)[1] : `${gran / 86400} ${ALLDAY ? '' : 'trading '}day${gran > 86400 ? 's' : ''}`) + (far === true ? `, or the nearest ${second ? 5 : 3} prices` : '') : span;
+      const tOver = tDays ? `the ${tDays === 1 ? '' : tDays + ' '}${ALLDAY ? '' : 'trading '}day${tDays === 1 ? '' : 's'} up to 10 min after each ${ALLDAY ? 'midnight in New York' : 'open'}`
+        : `the last ${trendGran ? GRANS.find(g => g[0] === trendGran)[1] : span}${far === true ? ', or further back where prices are sparse' : ''}`;
+      const tWhat = ts ? 'slope of the trend' : 'trend';
+      const tName = max ? `${tWhat} · ${D.currency === 'USD' ? '$' : D.currency || ''} per ${tPer}${ts ? '²' : ''} · ${ts ? tDays ? `the trend of the day and the ${Math.max(1, Math.round(tDays)) === 1 ? 'one' : Math.round(tDays)} before` : `the trend over ${tOver}` : tOver}` : `${tWhat}: too ${tDays ? 'few days stored before this' : 'few prices here'}`;
+      const name = isTrend ? tName : max ? `${second ? 'change of the slope' : 'slope'} · ${D.currency === 'USD' ? '$' : D.currency || ''} per ${per}${second ? '²' : ''} · over ${hs}` : `${second ? 'change of the slope' : 'slope'}: too few prices here`;
       ctx.fillStyle = '#0f1115d0'; ctx.fillRect(L + 2, top0 + 2, ctx.measureText(name).width + 8, 15);
       ctx.fillStyle = '#8a90a0'; ctx.fillText(name, L + 6, top0 + 4);
       ctx.restore();
