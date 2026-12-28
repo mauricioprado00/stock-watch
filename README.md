@@ -66,13 +66,18 @@ anything later. dy/dx and d²y/dx² look to both sides instead, so they follow a
 own buttons, with the same choices. Up to 2 hours, and with "zoom" on less than 30 days, every moment has its value; early in a
 session it reaches into the end of the one before, without the jump between them. Over days there is one value for each trading
 day, in dollars per day, from the days before it and its own first 10 minutes after the open (for crypto, after midnight in New
-York); there the jumps count, and a day has no value until at least half of that time is stored before it. "zoom" on 30 days or
+York); there the jumps count, and a day has no value until at least half of that time is stored before it.
+Until those 10 minutes are over (in pre-market too) the graph still shows the day before's value. "zoom" on 30 days or
 more works like the days. Prices weigh by the time they stand for, as older days are stored further apart.
 
 The Trend slope button (or `T`) adds the slope of that trend, in a graph of its own, with or without the trend: green where the
 trend is growing (a rise speeding up, or a fall slowing down), red where it is shrinking. It uses the same buttons and never looks
-ahead either: it is the straight line that best fits the trend over the same time back, so with 7 days, the trend of the day and of
-the 7 before it, and with 1 day, the change since the day before. It reaches twice as far back as the trend, so it turns later.
+ahead either. Over days it is the change of the trend since the day before; otherwise the slope of the Trend graph over a 10th of
+the trend's time (at least its last two values), short enough to turn when the trend does.
+
+The Smooth slope button (or `y`) is a calmer version of it: the straight line that best fits the trend over as much time as the
+trend itself looks at (with 7 days, the trend of the day and of the 7 before it). It never looks ahead either, but it turns later:
+when the trend has just turned it can still point the other way.
 
 Scrolling up or down over the chart (two fingers on a touchpad, or the wheel; pinching too) zooms in and out in time around
 the pointer, from about a minute to all that is stored. Zooming out of a day brings in the sessions next to it, without the
