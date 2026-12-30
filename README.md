@@ -40,6 +40,14 @@ It always fits the chart: height is in proportion to the shares traded per minut
 busiest 3%, mostly the open and the close, which is squeezed under 90% of the chart's height. While tracking, it ends at the
 last volume read, up to 5 minutes ago. Where no volume is stored (outside regular hours, some older days) there is no wave.
 
+The Candles button (or `k`) draws the price as candles. The buttons above the chart set the time each one covers: 1, 5, 15 or
+30 minutes, 1 hour, 1 day, or zoom, which picks one that fits the time shown. Bars start at the open, as the averages' do. They are
+made from the stored prices, one a minute on earlier days, so their wicks can be shorter than a broker's.
+
+The MACD button (or `M`) draws MACD 12 26 9 on closing prices under the chart: the MACD line (blue), its signal (orange) and the
+gap between them as bars, paler while it closes. It has its own buttons for the bars it is worked out from, apart from the candles'.
+Bars of 1 hour or less include pre-market and after hours while those are shown (`e`), as the averages do. It never looks ahead.
+
 The Vol/min button (or `V`) draws the volume in its own graph at the very bottom: a bar for the shares traded in each minute.
 Where there is no room for a bar a minute, each covers 2 to 60 minutes, or a day, and shows their average per minute;
 older days are only stored in 5-minute or hourly bars, so theirs are averages too. Bars far above the rest, mostly the open and

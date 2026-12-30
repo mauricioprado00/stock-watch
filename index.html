@@ -90,14 +90,15 @@
   #mShow button.on { color:var(--fg); border-color:#5a6273; background:#232833; }
   #mShow button:hover { color:var(--fg); }
   #maBtn { color:var(--fg) !important; }
-  #volBtn.on, #barsBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
-  #edgeBtn.on { color:#e8d9a4 !important; border-color:#d7c48a !important; background:#d7c48a22 !important; }
-  #gran, #trendGran { position:absolute; left:10px; right:70px; display:none; align-items:center; gap:4px; font-size:12px; color:var(--muted); white-space:nowrap; overflow-x:auto; scrollbar-width:none; }
-  #gran::-webkit-scrollbar, #trendGran::-webkit-scrollbar { display:none; }
-  #gran button, #trendGran button { flex:none; font:inherit; color:var(--muted); background:var(--panel); border:1px solid var(--grid); border-radius:5px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
-  #gran button:hover, #trendGran button:hover { color:var(--fg); }
-  #gran button.on, #trendGran button.on { color:#8fe0c8; border-color:#3bceac; background:#3bceac22; }
+  #volBtn.on, #barsBtn.on, #macdBtn.on { color:#a9b8ff !important; border-color:#5f7cff !important; background:#5f7cff26 !important; }
+  #candleBtn.on, #edgeBtn.on { color:#e8d9a4 !important; border-color:#d7c48a !important; background:#d7c48a22 !important; }
+  #gran, #trendGran, #macdGran, #candleGran { position:absolute; left:10px; right:70px; display:none; align-items:center; gap:4px; font-size:12px; color:var(--muted); white-space:nowrap; overflow-x:auto; scrollbar-width:none; }
+  #gran::-webkit-scrollbar, #trendGran::-webkit-scrollbar, #macdGran::-webkit-scrollbar, #candleGran::-webkit-scrollbar { display:none; }
+  #gran button, #trendGran button, #macdGran button, #candleGran button { flex:none; font:inherit; color:var(--muted); background:var(--panel); border:1px solid var(--grid); border-radius:5px; padding:1px 7px; cursor:pointer; white-space:nowrap; }
+  #gran button:hover, #trendGran button:hover, #macdGran button:hover, #candleGran button:hover { color:var(--fg); }
+  #gran button.on, #trendGran button.on, #macdGran button.on, #candleGran button.on { color:#8fe0c8; border-color:#3bceac; background:#3bceac22; }
   #slopeBtn.on, #curveBtn.on, #trendBtn.on, #trendSlopeBtn.on, #turnBtn.on, #smoothBtn.on { color:#8fe0c8 !important; border-color:#3bceac !important; background:#3bceac22 !important; }
+  #wrap.candles #histnote { top:32px; }
   #maList { display:none; gap:6px; flex-wrap:wrap; padding:0 22px 6px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
   #maList.some { display:flex; }
   #maList .chip { color:var(--muted); } #maList .chip b { color:var(--fg); font-weight:600; }
@@ -209,6 +210,7 @@
   <button id="addVolAlarm" title="add an alarm on volume: when many shares are traded in one minute">+ volume alarm</button>
   <span id="mShow" title="what markers show, on every chart"></span>
   <div id="ranges"><span id="rangeBtns" style="display:contents"></span>
+    <button id="candleBtn" title="draw the price as candles instead of a line (k)">Candles</button>
     <button id="volBtn" title="show / hide the wave of the volume behind the price (v)">Vol</button>
     <button id="slopeBtn" title="show / hide the slope of the price under the chart: how fast it rises or falls (s)">dy/dx</button>
     <button id="curveBtn" title="show / hide the second derivative under the chart: whether the slope itself is growing or shrinking (c)">d²y/dx²</button>
@@ -216,6 +218,7 @@
     <button id="trendSlopeBtn" title="show / hide the slope of the trend: whether the trend is gaining or losing speed, looking only at the time before (T)">Trend slope</button>
     <button id="turnBtn" title="show / hide the slope of the trend slope: it crosses zero where Trend slope peaks or bottoms out, looking only at the time before (u)">Trend slope's slope</button>
     <button id="smoothBtn" title="show / hide the smooth slope of the trend: over as much time as the trend itself, so calmer and later than Trend slope; it only looks at the time before (y)">Smooth slope</button>
+    <button id="macdBtn" title="show / hide MACD 12 26 9 under the chart (M)">MACD</button>
     <button id="barsBtn" title="show / hide the volume under the chart: the shares traded in each minute (V)">Vol/min</button>
     <button id="edgeBtn" title="only the first and last 20 minutes of each session (o)">Open+close</button>
     <button id="maBtn" title="add a moving average line (m)">MA</button>
@@ -223,7 +226,7 @@
     <button id="rangeCfg" title="customize the ranges and how much history is kept">⚙</button></div>
 </header>
 <div id="maList"></div>
-<div id="wrap"><canvas id="c"></canvas><div id="gran" role="group" aria-label="Detail of the graphs below" title="how much time each value of the graphs below looks at: less shows more detail and more noise. zoom: a share of the time shown, so it changes as you zoom"></div><div id="trendGran" role="group" aria-label="How far back the trend looks" title="how far back each value of the trend looks; it never looks ahead. zoom: a share of the time shown, so it changes as you zoom. d: that many trading days, one value a day"></div><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
+<div id="wrap"><canvas id="c"></canvas><div id="gran" role="group" aria-label="Detail of the graphs below" title="how much time each value of the graphs below looks at: less shows more detail and more noise. zoom: a share of the time shown, so it changes as you zoom"></div><div id="candleGran" role="group" aria-label="Time each candle covers" title="how much time each candle covers. zoom: follows the time shown"></div><div id="macdGran" role="group" aria-label="Time each bar of the MACD covers" title="the bars MACD is worked out from. zoom: follows the time shown"></div><div id="trendGran" role="group" aria-label="How far back the trend looks" title="how far back each value of the trend looks; it never looks ahead. zoom: a share of the time shown, so it changes as you zoom. d: that many trading days, one value a day"></div><div id="tip"></div><div id="offnote"></div><div id="histnote"></div></div>
 <div id="modalBg"><div id="modal"></div></div>
 <div id="toast"></div>
 <div id="find" role="dialog" aria-label="Find a stock"><input id="findQ" placeholder="Symbol or company, e.g. sndk or sandisk" autocomplete="off" spellcheck="false"><ul id="findL"></ul></div>
@@ -872,6 +875,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
   if (e.key === 'V') { e.preventDefault(); setBars(!showBars); return; }
+  if (e.key === 'k') { e.preventDefault(); setCandles(!showCandles); return; }
+  if (e.key === 'M') { e.preventDefault(); setMacd(!showMacd); return; }
   if (e.key === 's') { e.preventDefault(); setSlope(!showSlope); return; }
   if (e.key === 't') { e.preventDefault(); setTrend(!showTrend); return; }
   if (e.key === 'T') { e.preventDefault(); setTrendSlope(!showTrendSlope); return; }
@@ -1372,6 +1377,8 @@ function showHelp() {
     <tr><td>${k('T')} or Trend slope</td><td>show / hide the slope of the trend: green where the trend is growing, red where it is shrinking. It follows the Trend graph closely: over days, the change since the day before; otherwise, over a 10th of the trend’s time. It never looks ahead</td></tr>
     <tr><td>${k('u')} or Trend slope’s slope</td><td>show / hide the slope of the Trend slope graph: it crosses zero where that one peaks (green to red) or bottoms out (red to green). Over days, its change since the day before; otherwise, over an 80th of the trend’s time, so it crosses a moment after the turn, as it never looks ahead</td></tr>
     <tr><td>${k('y')} or Smooth slope</td><td>show / hide a calmer slope of the trend, over as much time as the trend itself. It turns later than Trend slope, and never looks ahead either</td></tr>
+    <tr><td>${k('k')} or Candles</td><td>draw the price as candles, green when it closed above its open. The buttons above the chart set the time each covers, 1 minute to 1 day; zoom follows the time shown. They are made from the stored prices, one a minute on earlier days, so wicks can be a little shorter than a broker’s</td></tr>
+    <tr><td>${k('M')} or MACD</td><td>show / hide MACD 12 26 9 on closing prices: the MACD line (blue: 12-bar average minus the 26-bar one), its signal (orange: 9-bar average of it) and the gap between them as bars, bright while it widens. The buttons above it set the bars, 1 minute to 1 day; zoom follows the time shown</td></tr>
     <tr><td>${k('V')} or Vol/min</td><td>show / hide the volume at the bottom: a bar for the shares traded in each minute. On longer ranges a bar covers several minutes and shows their average per minute. Bars far taller than the rest are cut, with a light top; point at one for its number</td></tr>
     <tr><td>detail: …</td><td>on those two graphs: how much time each value looks at. zoom follows the time shown; 5 s to 30 d stay the same however you zoom; d: trading days, which follow the trend across nights and weekends</td></tr>
     <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
@@ -1479,6 +1486,7 @@ function render() {
 // lines [{n, bar, type, color, bands}] (bands: dashed lines that many % off the average, e.g. [-20, -35]), the same on every chart, kept in the browser
 const MA_BARS = {'1m': ['1m', 60000], '5m': ['5m', 300000], '1h': ['1h', 3600000], '1d': ['1 day', 0]};
 const MA_COLORS = ['#4cc9f0', '#f1f5f9', '#e879f9', '#a3e635', '#8d99ff', '#d4a373', '#ffb3c1', '#fff3a3'];   // none of the alarms' colours
+const TFS = {...MA_BARS, '15m': ['15m', 900000], '30m': ['30m', 1800000]};      // the bars of candles and MACD
 const bandOk = b => Number.isFinite(b) && b && b > -100 && b <= 500;
 const bandName = b => `${b < 0 ? '−' : '+'}${Math.abs(b)}%`;
 function parseBands(text) {      // "-20, -35": a number without a sign is below the average
@@ -1514,14 +1522,16 @@ function dayGaps(a) {
 // before it and the bar being made (whose close is the price so far). NaN while there aren't n bars yet.
 // Bars start at the open, as brokers draw them; day bars are the regular session's, ending at the official close.
 function maCompute(l, a) {
-  const n = l.n, ms = MA_BARS[l.bar][1], day = !ms, k = 2 / (n + 1), ema = l.type === 'EMA', vals = new Float64Array(a.length);
+  const n = l.n, ms = TFS[l.bar][1], day = !ms, k = 2 / (n + 1), ema = l.type === 'EMA', vals = new Float64Array(a.length);
   const ends = new Uint8Array(a.length);    // 1 on the last price of each closed bar
+  const cl = [], at = new Int32Array(a.length);     // the average after each closed bar; at each price, 2 × the bars closed before it, + 1 with a bar being made
   let c = [], sum = 0, e = null;           // closed bars, the sum of the last n - 1, the exponential average of them all
   const close = v => {
     if (e != null) e += k * (v - e);
     else if (c.length === n - 1) e = (sum + v) / n;      // it starts as the simple average of the first n
     c.push(v); sum += v;
     if (c.length >= n) sum -= c[c.length - n];
+    cl.push(e ?? NaN);
   };
   const making = p => c.length < n - 1 ? NaN : ema && e != null ? e + k * (p - e) : (sum + p) / n;
   const closed = () => c.length < n ? NaN : ema ? e : (sum + c[c.length - n]) / n;
@@ -1540,19 +1550,19 @@ function maCompute(l, a) {
       if (day) official = sessionOC(nyDay(w[0])).close;
       else coarse = (gaps.get(w[0]) || 0) > ms * 1.5;
     }
-    if (coarse) { c = []; sum = 0; e = null; bar = null; vals[i] = NaN; continue; }
+    if (coarse) { if (c.length || bar != null) cl.push(NaN); at[i] = cl.length * 2; c = []; sum = 0; e = null; bar = null; vals[i] = NaN; continue; }
     if (day) {
       if (!kind) { bar = dayAt; lastP = p; lastI = i; }
-      vals[i] = bar == null ? closed() : making(kind ? official ?? lastP : p);
+      at[i] = cl.length * 2 + (bar != null); vals[i] = bar == null ? closed() : making(kind ? official ?? lastP : p);
       continue;
     }
     const from = kind === 'pre' ? w[0] - 5.5 * 3600000 : kind === 'post' ? w[1] : w[0];
     const b = from + Math.floor((t - from) / ms) * ms;
     if (bar != null && b !== bar) { close(lastP); ends[lastI] = 1; }
-    bar = b; lastP = p; lastI = i;
+    bar = b; lastP = p; lastI = i; at[i] = cl.length * 2 + 1;
     vals[i] = making(p);
   }
-  return {vals, ends, bars: c.length + (bar != null ? 1 : 0)};
+  return {vals, ends, cl, at, bars: c.length + (bar != null ? 1 : 0)};
 }
 const maCache = new Map();
 function maValues(l) {
@@ -1673,6 +1683,116 @@ function volWave(pts, multi, live, xOf, L, pw, edge, win) {
                                              : VOL_LINEAR + (VOL_TOP - VOL_LINEAR) * (1 - Math.exp((1 - q / ref) / 2)))} : null;
   waveCache = {key, src, w};
   return w;
+}
+// ---------------------------------------------------------------- candles and MACD
+let showCandles = localStorage.getItem('stockwatch.candles') === 'on', showMacd = localStorage.getItem('stockwatch.macd') === 'on';
+const barPick = (box, key, label) => {      // a row of buttons for the time a bar covers; get(): the chosen one, 'zoom' follows the time shown
+  let cur = localStorage.getItem(key); if (!TFS[cur]) cur = 'zoom';
+  const mark = () => $(box).querySelectorAll('button').forEach(o => { const on = o.dataset.b === cur; o.classList.toggle('on', on); o.setAttribute('aria-pressed', on); });
+  $(box).innerHTML = label + ['zoom', '1m', '5m', '15m', '30m', '1h', '1d'].map(b => `<button data-b="${b}">${b === 'zoom' ? b : TFS[b][0]}</button>`).join('');
+  $(box).onclick = e => { const b = e.target.closest('button[data-b]'); if (!b) return; cur = b.dataset.b; localStorage.setItem(key, cur); mark(); draw(); };
+  mark();
+  return {get: auto => { const t = cur === 'zoom' ? `zoom: ${TFS[auto][0]}` : 'zoom', z = $(box).querySelector('[data-b=zoom]'); if (z.textContent !== t) z.textContent = t; return cur === 'zoom' ? auto : cur; }};
+};
+const candleBar = barPick('candleGran', 'stockwatch.candlebar', 'candles: '), macdBar = barPick('macdGran', 'stockwatch.macdbar', 'MACD bars: ');
+function setCandles(on) {
+  showCandles = on; localStorage.setItem('stockwatch.candles', on ? 'on' : 'off');
+  $('candleBtn').classList.toggle('on', on); $('candleBtn').setAttribute('aria-pressed', on);
+  draw();
+}
+$('candleBtn').onclick = () => setCandles(!showCandles);
+$('candleBtn').classList.toggle('on', showCandles); $('candleBtn').setAttribute('aria-pressed', showCandles);
+function setMacd(on) {
+  showMacd = on; localStorage.setItem('stockwatch.macd', on ? 'on' : 'off');
+  $('macdBtn').classList.toggle('on', on); $('macdBtn').setAttribute('aria-pressed', on);
+  draw();
+}
+$('macdBtn').onclick = () => setMacd(!showMacd);
+$('macdBtn').classList.toggle('on', showMacd); $('macdBtn').setAttribute('aria-pressed', showMacd);
+function autoBar(pts, multi, mins, pw) {      // the shortest bars with room to be seen
+  const bars = ms => {             // side by side, only the bars with prices take room
+    if (!multi) return mins * 60000 / ms;
+    let c = 0, last = null; for (const p of pts) { const m = Math.floor(p[0] / ms); if (m !== last) c++; last = m; }
+    return c;
+  };
+  return ['1m', '5m', '15m', '30m', '1h'].find(b => pw / Math.max(1, bars(TFS[b][1])) >= 3.5) || (multi ? '1d' : '1h');
+}
+// All the candles of a bar size: {id: the candle of each price of allPoints(), o, h, l, c: by candle; NaN on a day not open yet}.
+// Bars start at the open, as the averages' do; a day's candle is the regular session's, with its official open and close.
+const candleCache = new Map();
+function candles(tf) {
+  const a = allPoints(), oc = JSON.stringify(a.length ? sessionOC(nyDay(a[a.length - 1][0])) : 0), old = candleCache.get(tf);
+  if (old && old.a === a && old.oc === oc && old.d === D.daily) return old;
+  const ms = TFS[tf][1], id = new Int32Array(a.length), o = [], h = [], l = [], c = [];
+  let w = null, kind = null, part = null, slot = null, off = null;
+  for (let i = 0; i < a.length; i++) {
+    const [t, p] = a[i];
+    if (!w || t < w[0] || t >= w[1]) { w = regWin(t); kind = extKind(t); } else kind = null;
+    const from = kind === 'pre' ? w[0] - 5.5 * 3600000 : kind === 'post' ? w[1] : w[0];
+    const pt = ms ? from : w[0], b = ms ? from + Math.floor((t - from) / ms) * ms : w[0];
+    if (b !== slot) {
+      const fresh = pt !== part;
+      if (fresh && !(ms && kind)) off = sessionOC(nyDay(w[0]));
+      // it opens where the price stood; the session's first at the official open
+      const op = !fresh && ms ? a[i - 1][1] : ms && kind ? p : off.open ?? (kind ? NaN : p);
+      const none = !ms && kind === 'pre';
+      o.push(none ? NaN : op); h.push(none ? NaN : op); l.push(none ? NaN : op); c.push(none ? NaN : op);
+      slot = b; part = pt;
+    }
+    const k = o.length - 1; id[i] = k;
+    if (!ms && kind) continue;
+    if (Number.isNaN(o[k])) o[k] = h[k] = l[k] = off.open ?? p;
+    if (p > h[k]) h[k] = p; if (p < l[k]) l[k] = p;
+    c[k] = !ms && off.close != null ? off.close : p;
+    if (c[k] > h[k]) h[k] = c[k]; if (c[k] < l[k]) l[k] = c[k];
+  }
+  const v = {a, oc, d: D.daily, id, o, h, l, c};
+  candleCache.set(tf, v);
+  return v;
+}
+// MACD 12 26 9 on closes: {m: the MACD line and s: its signal, at each price of allPoints() as they stood then; ends: 1 on a bar's last price;
+// at: as in maCompute; hist: the gap between them after each closed bar}. It never looks ahead.
+const MACD = [12, 26, 9], macdCache = new Map();
+function macdValues(tf) {
+  const a = allPoints(), oc = a.length ? sessionOC(nyDay(a[a.length - 1][0])).close : null, old = macdCache.get(tf);
+  if (old && old.a === a && old.oc === oc && old.d === D.daily) return old;
+  const [F, S] = MACD.map(n => maCompute({n, bar: tf, type: 'EMA'}, a)), N = MACD[2], k = 2 / (N + 1), sig = [], hist = [];
+  let e = null, sum = 0, c = 0;
+  F.cl.forEach((f, i) => {
+    const m = f - S.cl[i];
+    if (Number.isNaN(m)) { e = null; sum = c = 0; }
+    else if (e != null) e += k * (m - e);
+    else { sum += m; if (++c === N) e = sum / N; }      // it starts as the simple average of the first 9
+    sig.push(e ?? NaN); hist.push(m - (e ?? NaN));
+  });
+  const m = new Float64Array(a.length), s = new Float64Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    const q = F.at[i], prev = q > 1 ? sig[(q >> 1) - 1] : NaN;
+    m[i] = F.vals[i] - S.vals[i]; s[i] = q & 1 ? prev + k * (m[i] - prev) : prev;
+  }
+  const v = {a, oc, d: D.daily, m, s, ends: F.ends, at: F.at, hist, bars: S.bars};
+  macdCache.set(tf, v);
+  return v;
+}
+// The bars in view: [first point, last point, id, left, right]. ids: the bar of each price of a; X(i): where point i is; W(t): where a time is, if x is time; tail: the width of a last price
+function barSpans(pts, a, ids, runs, X, W, ms, end, tail) {
+  const out = [];
+  let j = Math.max(0, lastAtOrBefore(a, pts[0][0]));
+  for (const [s, e] of runs) {
+    let q = null;
+    for (let i = s; i <= e; i++) {
+      while (j < a.length - 1 && a[j + 1][0] <= pts[i][0]) j++;
+      if (!q || ids[j] !== q[2]) { if (q) q[4] = X(i); out.push(q = [i, i, ids[j], X(i), 0, j]); }
+      q[1] = i; q[5] = j;
+    }
+    q[4] = Math.min(end, X(e) + (W ? 0 : tail));
+  }
+  for (const q of out) {
+    if (W && ms) q[4] = Math.min(q[4], W(pts[q[0]][0] + ms));       // no wider than its time, where minutes are missing
+    q[4] = Math.max(q[4], X(q[1]));
+    if (q[4] - q[3] < 3 && q[4] >= end - 1) q[3] = q[4] - 3;         // the one being made is seen from its start
+  }
+  return out;
 }
 // ---------------------------------------------------------------- the volume by minute, in bars at the bottom
 let showBars = localStorage.getItem('stockwatch.volbars') === 'on';
@@ -2174,13 +2294,20 @@ function selStats(pts, ia, ib) {
 }
 
 function draw() {
+  const lower = showSlope + showCurve + showTrend + showTrendSlope + showTurn + showSmooth + showMacd + showBars;
+  const need = lower ? 38 + (showCandles ? 24 : 0) + 25 * ((showSlope || showCurve) + (showTrend || showTrendSlope || showTurn || showSmooth) + showMacd) + 28 * lower + 90 : 0;
+  const mh = need > 240 ? need + 'px' : '';       // in a low window the page scrolls, rather than squeeze the price to nothing
+  if (wrap.style.minHeight !== mh) wrap.style.minHeight = mh;
+  const ov = mh && document.body.scrollHeight > innerHeight + 1 ? 'auto' : '';
+  if (document.body.style.overflowY !== ov) document.body.style.overflowY = ov;
   const dpr = window.devicePixelRatio || 1, W = wrap.clientWidth, Hh = wrap.clientHeight;
   if (cv.width !== W * dpr || cv.height !== Hh * dpr) { cv.width = W * dpr; cv.height = Hh * dpr; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, Hh);
   if (!D) return;
   renderMA();
-  $('gran').style.display = $('trendGran').style.display = 'none';
+  for (const g of ['gran', 'trendGran', 'macdGran', 'candleGran']) $(g).style.display = 'none';
+  wrap.classList.toggle('candles', showCandles);
   $('edgeBtn').classList.toggle('on', edgesOn()); $('edgeBtn').setAttribute('aria-pressed', edgesOn());
 
   const {pts, vx, multi, r, live: atLive, today, edge, win} = series();     // edge: only opens and closes are shown
@@ -2209,6 +2336,9 @@ function draw() {
       if (m.price < lo && lo - m.price < span * 0.6 + 3) lo = m.price;
     }
   }
+  const auto = showCandles || showMacd ? autoBar(pts, multi, (v1 - v0) / 60000, W - 80) : null;
+  const cTf = showCandles && candleBar.get(auto), cs = showCandles && candles(cTf);
+  if (cs) for (let k = cs.id[Math.max(0, lastAtOrBefore(cs.a, pts[0][0]))], e = cs.id[Math.max(0, lastAtOrBefore(cs.a, pts[n - 1][0]))]; k <= e; k++) { if (cs.l[k] < lo) lo = cs.l[k]; if (cs.h[k] > hi) hi = cs.h[k]; }
   const mas = maLines.map(l => {   // each average at the points shown; in view too when reasonably close
     const {vals, ends, a} = maValues(l), v = new Float64Array(n);
     const every = l.bar === '1d' ? !multi || edge && r.day : !!edge;     // within a day a day bar has no closes to join: the value at every price
@@ -2236,10 +2366,10 @@ function draw() {
   const pad = (hi - lo) * 0.08 || 0.5; lo -= pad; hi += pad;
   if (yZoom !== 1) { const c = (lo + hi) / 2, h = (hi - lo) / 2 * yZoom; lo = c - h; hi = c + h; }   // dragged on the price axis
 
-  const L = 10, R = 70, T = 12, B = 26, pw = W - L - R;
-  const PS = showSlope + showCurve, PT = showTrend + showTrendSlope + showTurn + showSmooth, PV = +showBars, PN = PS + PT + PV, GH = PS ? 25 : 0, TH = PT ? 25 : 0;     // the graphs under the chart: how many; the rows of buttons above the slopes and above the trend
-  const SH = PN ? Math.max(PN > 5 ? 14 : 24, Math.min(Math.max(40, Math.min(170, Hh * [0, .26, .2, .16, .13, .11, .095, .083][PN])), (Hh - T - B - GH - TH - 60) / PN - 4)) : 0;      // their height
-  const ph = Hh - T - B - PN * (SH + 4) - GH - TH, ST = T + ph + B + GH;      // the top of the first
+  const L = 10, R = 70, T = showCandles ? 36 : 12, B = 26, pw = W - L - R;
+  const PS = showSlope + showCurve, PT = showTrend + showTrendSlope + showTurn + showSmooth, PM = +showMacd, PV = +showBars, PN = PS + PT + PM + PV, GH = PS ? 25 : 0, TH = PT ? 25 : 0, MH = PM ? 25 : 0;     // the graphs under the chart: how many; the rows of buttons above the slopes and above the trend
+  const SH = PN ? Math.max(24, Math.min(Math.max(40, Math.min(170, Hh * [0, .26, .2, .16, .13, .11, .095, .083, .073][PN])), (Hh - T - B - GH - TH - MH - 90) / PN - 4)) : 0;      // their height
+  const ph = Hh - T - B - PN * (SH + 4) - GH - TH - MH, ST = T + ph + B + GH;      // the top of the first
   const x = v => L + (v - v0) / (v1 - v0) * pw;
   const y = v => T + (hi - v) / (hi - lo) * ph;
   const xi = i => x(vx[i]);
@@ -2434,8 +2564,18 @@ function draw() {
       else if (s === e) ctx.lineTo(xi(s) + 1.5, y(pts[s][1]));     // a price on its own: a dot
     }
   };
-  path(0, n - 1, true); ctx.fillStyle = grad; ctx.fill();
-  path(0, n - 1); ctx.strokeStyle = col; ctx.lineWidth = multi ? 1.2 : 1.6; ctx.lineJoin = 'round'; ctx.stroke();
+  const W0 = multi || edge ? null : x;
+  if (cs) {
+    $('candleGran').style.display = 'flex'; $('candleGran').style.top = '4px';
+    for (const [, , k, xa, xb] of barSpans(pts, cs.a, cs.id, runsOf(0, n - 1), xi, W0, TFS[cTf][1], L + pw, pw / (v1 - v0))) {
+      if (Number.isNaN(cs.o[k])) continue;
+      const w = Math.max(1, xb - xa), g = w > 6 ? Math.min(4, w * .2) : w >= 3 ? 1 : 0, ya = y(Math.max(cs.o[k], cs.c[k])), yb = y(Math.min(cs.o[k], cs.c[k]));
+      ctx.fillStyle = cs.c[k] >= cs.o[k] ? '#2fbf71' : '#f0524f';
+      ctx.fillRect(xa + (w - g) / 2 - .5, y(cs.h[k]), 1, Math.max(1, y(cs.l[k]) - y(cs.h[k])));
+      if (w >= 2) ctx.fillRect(xa, ya, w - g, Math.max(1, yb - ya));
+    }
+  } else { path(0, n - 1, true); ctx.fillStyle = grad; ctx.fill(); }
+  path(0, cs ? -1 : n - 1); ctx.strokeStyle = col; ctx.lineWidth = multi ? 1.2 : 1.6; ctx.lineJoin = 'round'; ctx.stroke();
   for (const {l, v} of mas) {
     const segs = [];             // [x, average] of each unbroken stretch
     let seg = null;
@@ -2500,7 +2640,7 @@ function draw() {
   const subs = [];                 // under the chart: the slope of the price and the slope's own change
   if (PN) {
     if (PS) { $('gran').style.display = 'flex'; $('gran').style.top = ST - GH + 1 + 'px'; }
-    if (PT) { $('trendGran').style.display = 'flex'; $('trendGran').style.top = Hh - (PT + PV) * (SH + 4) - TH + 1 + 'px'; }
+    if (PT) { $('trendGran').style.display = 'flex'; $('trendGran').style.top = Hh - (PT + PM + PV) * (SH + 4) - MH - TH + 1 + 'px'; }
     const joined = multi && !edge && r.minutes >= 43200, gap3 = [];
     if (edge || joined) gap3.push(...runsOf(0, n - 1));
     else { let s0 = 0; for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) { gap3.push([s0, i - 1]); s0 = i; } }
@@ -2522,7 +2662,7 @@ function draw() {
       }
     }
     for (const kind of ['slope', 'curve', 'trend', 'trendSlope', 'turn', 'smooth'].filter(k => ({slope: showSlope, curve: showCurve, trend: showTrend, trendSlope: showTrendSlope, turn: showTurn, smooth: showSmooth})[k])) {
-      const second = kind === 'curve', ts = {trendSlope: 'slope', turn: 'turn', smooth: 'smooth'}[kind] || '', isTrend = !!ts || kind === 'trend', top0 = isTrend ? Hh - (PN - subs.length) * (SH + 4) : ST + subs.length * (SH + 4), {v, h, max, far} = isTrend ? tDays ? trend(pts, tDays, ts) : recent(pts, tWin, tUnit ** (ts === 'turn' ? 3 : ts ? 2 : 1), ts) : gran ? fixedDetail(second, pts, unit) : (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
+      const second = kind === 'curve', ts = {trendSlope: 'slope', turn: 'turn', smooth: 'smooth'}[kind] || '', isTrend = !!ts || kind === 'trend', top0 = isTrend ? Hh - (PN - subs.length) * (SH + 4) - MH : ST + subs.length * (SH + 4), {v, h, max, far} = isTrend ? tDays ? trend(pts, tDays, ts) : recent(pts, tWin, tUnit ** (ts === 'turn' ? 3 : ts ? 2 : 1), ts) : gran ? fixedDetail(second, pts, unit) : (second ? curves : slopes)(pts, gap3, joined, unit), mid = top0 + SH / 2, half = SH / 2 - 5, sy = q => mid - (max ? q / max : 0) * half;
       subs.push({v, max, sy, top: top0, per: isTrend ? `per ${tPer}${ts === 'turn' ? '³' : ts ? '²' : ''}` : `per ${per}${second ? '²' : ''}`});
       ctx.fillStyle = '#14171e'; ctx.fillRect(L, top0, pw, SH);
       ctx.save(); ctx.beginPath(); ctx.rect(L, top0, pw, SH); ctx.clip();
@@ -2563,6 +2703,49 @@ function draw() {
       ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#8a90a0'; ctx.textBaseline = 'middle';
       if (max) for (const q of [max, 0, -max]) ctx.fillText(q ? fmtSlope(q, max) : '0', L + pw + 8, sy(q));
     }
+  }
+
+  if (PM) {                        // MACD: its line, its signal and the gap between them
+    const top0 = Hh - (1 + PV) * (SH + 4), tf = macdBar.get(auto), M = macdValues(tf), every = tf === '1d' && !multi, v = new Float64Array(n), runs = runsOf(0, n - 1);
+    $('macdGran').style.display = 'flex'; $('macdGran').style.top = top0 - MH + 1 + 'px';
+    const bars = barSpans(pts, M.a, M.at, runs, xi, W0, TFS[tf][1], L + pw, pw / (v1 - v0)), J = new Int32Array(n), H = q => M.m[q[5]] - M.s[q[5]];
+    let j = Math.max(0, lastAtOrBefore(M.a, pts[0][0])), mlo = 0, mhi = 0;
+    for (let i = 0; i < n; i++) { while (j < M.a.length - 1 && M.a[j + 1][0] <= pts[i][0]) j++; J[i] = j; v[i] = M.m[j]; }
+    const on = i => every || M.ends[J[i]] || !i || i === n - 1;      // the lines join the values at the bars' closes, and at both ends of the view, as the averages do
+    const see = q => { if (q < mlo) mlo = q; if (q > mhi) mhi = q; };
+    for (let i = 0; i < n; i++) if (on(i)) { see(v[i]); see(M.s[J[i]]); }
+    for (const q of bars) see(H(q));
+    const max = Math.max(-mlo, mhi), room = Math.max(4, SH - 24), sy = q => top0 + 19 + (max ? (mhi - q) / (mhi - mlo) : .5) * room, zero = sy(0);
+    const f = q => Number.isNaN(q) ? '—' : fmtSlope(q, max);
+    subs.push({v, max, sy, top: top0, col: '#e6e8ee', say: (q, i) => `MACD ${f(q)} · signal ${f(M.s[J[i]])} · gap ${f(q - M.s[J[i]])}`});
+    ctx.fillStyle = '#14171e'; ctx.fillRect(L, top0, pw, SH);
+    ctx.save(); ctx.beginPath(); ctx.rect(L, top0, pw, SH); ctx.clip();
+    for (const q of bars) {
+      const g = H(q), k = q[2] >> 1, was = k ? M.hist[k - 1] : NaN, w = Math.max(1, q[4] - q[3]); if (Number.isNaN(g)) continue;
+      ctx.fillStyle = (g >= 0 ? '#2fbf71' : '#f0524f') + ((g >= 0 ? g < was : g > was) ? '60' : 'd0');       // paler while the gap closes
+      ctx.fillRect(q[3], Math.min(zero, sy(g)), w > 3 ? w - 1 : w, Math.max(.5, Math.abs(sy(g) - zero)));
+    }
+    ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(L, Math.round(zero) + .5); ctx.lineTo(L + pw, Math.round(zero) + .5); ctx.stroke();
+    ctx.lineWidth = 1.4; ctx.lineJoin = 'round';
+    for (const [arr, c] of [[M.s, '#ff9f43'], [M.m, '#4da3ff']]) {
+      ctx.strokeStyle = c; ctx.beginPath();
+      for (const [a, b] of runs) for (let i = a, pen = false, X0 = 0; i <= b; i++) {
+        const q = arr[J[i]], X = xi(i);
+        if (Number.isNaN(q)) { pen = false; continue; }
+        if (!on(i) || pen && X - X0 < .5 && i < b) continue;
+        pen ? ctx.lineTo(X, sy(q)) : ctx.moveTo(X, sy(q)); pen = true; X0 = X;
+      }
+      ctx.stroke();
+    }
+    const e = J[n - 1], bn = tf === '1d' ? 'day bars' : TFS[tf][0] + ' bars';
+    const parts = max ? [[`MACD ${MACD.join(' ')} · ${bn}  `, '#8a90a0'], [f(M.m[e]) + '  ', '#4da3ff'], [`signal ${f(M.s[e])}  `, '#ff9f43'], [`gap ${f(M.m[e] - M.s[e])}`, M.m[e] >= M.s[e] ? '#2fbf71' : '#f0524f']]
+      : [[`MACD · ${bn}: not enough stored before this (needs ${MACD[1] + MACD[2] - 1} bars)`, '#8a90a0']];
+    ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillStyle = '#0f1115d0'; ctx.fillRect(L + 2, top0 + 2, parts.reduce((w, p) => w + ctx.measureText(p[0]).width, 8), 15);
+    let X = L + 6; for (const [t, c] of parts) { ctx.fillStyle = c; ctx.fillText(t, X, top0 + 4); X += ctx.measureText(t).width; }
+    ctx.restore();
+    ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#8a90a0';
+    if (max) { for (const q of [0, mhi, mlo]) if (q === 0 || Math.abs(sy(q) - zero) > 12) ctx.fillText(q ? fmtSlope(q, max) : '0', L + pw + 8, sy(q)); }
   }
 
   if (PV) {                        // at the very bottom: the volume by minute
@@ -2767,7 +2950,7 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();
     ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill();
     for (const sl of subs) if (!Number.isNaN(sl.v[i])) {        // the slope and its change at that moment
-      const q = sl.v[i], qy = sl.sy(q), text = sl.say ? sl.say(q) : `${fmtSlope(q, sl.max)} ${sl.per}`;
+      const q = sl.v[i], qy = sl.sy(q), text = sl.say ? sl.say(q, i) : `${fmtSlope(q, sl.max)} ${sl.per}`;
       ctx.strokeStyle = '#555c6b'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(px, sl.top); ctx.lineTo(px, sl.top + SH); ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, qy, 3.5, 0, 7); ctx.fill();
@@ -2819,6 +3002,7 @@ function draw() {
     const bk = extKind(best[0]);
     const vol = showVol ? volAt(best[0]) : null;
     tip.textContent = `${w}  ${fmt(best[1])}${vol != null ? `  · vol ${fmtVol(vol)}/min` : ''}${bk ? '  · ' + EXT_NAME[bk] : ''}${extra}`;
+    if (cs) { const k = cs.id[Math.max(0, lastAtOrBefore(cs.a, best[0]))]; if (!Number.isNaN(cs.o[k])) tip.textContent += `  ·  ${TFS[cTf][0]} candle O ${fmt(cs.o[k])} H ${fmt(cs.h[k])} L ${fmt(cs.l[k])} C ${fmt(cs.c[k])}`; }
     tip.style.display = 'block';
     const tw = Math.max(190, tip.offsetWidth + 4);
     let tl = Math.max(0, Math.min(px + 12, W - tw)), tt = py - 34;
