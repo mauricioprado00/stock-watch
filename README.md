@@ -15,6 +15,7 @@ stock add COST NVDA          # add companies (loads ~4 weeks of history) and tra
 stock start                  # track all; --every 10 for a check every 10 s
 stock status                 # what is tracked, last price, last update
 stock alarm COST '>=1095:sell'
+stock alarm COST 'vol>=500K:busy'   # at least 500,000 shares in one minute
 stock stop
 stock open COST              # the page in the browser
 ```
@@ -38,6 +39,11 @@ The Vol button (or `v`) draws the volume as a smooth wave behind the price, on a
 It always fits the chart: height is in proportion to the shares traded per minute in the time shown, except the
 busiest 3%, mostly the open and the close, which is squeezed under 90% of the chart's height. While tracking, it ends at the
 last volume read, up to 5 minutes ago. Where no volume is stored (outside regular hours, some older days) there is no wave.
+
+The Vol/min button (or `V`) draws the volume in its own graph at the very bottom: a bar for the shares traded in each minute.
+Where there is no room for a bar a minute, each covers 2 to 60 minutes, or a day, and shows their average per minute;
+older days are only stored in 5-minute or hourly bars, so theirs are averages too. Bars far above the rest, mostly the open and
+the close, are cut and get a light top. Point at one for its number.
 
 The Open+close button (or `o`) shows only the first and last 20 minutes of each trading session, side by side: one
 session on Day, every session of the time shown on 1 day or longer. On a shorter range it switches to Day. The number at the
@@ -74,6 +80,10 @@ The Trend slope button (or `T`) adds the slope of that trend, in a graph of its 
 trend is growing (a rise speeding up, or a fall slowing down), red where it is shrinking. It uses the same buttons and never looks
 ahead either. Over days it is the change of the trend since the day before; otherwise the slope of the Trend graph over a 10th of
 the trend's time (at least its last two values), short enough to turn when the trend does.
+
+The Trend slope's slope button (or `u`) adds the slope of the Trend slope graph: it crosses zero where that one peaks (green to
+red) or bottoms out (red to green). Over days it is the change since the day before; otherwise it looks at an 80th of the trend's
+time (at least two values). As it never looks ahead, it crosses just after the turn: about a minute with a trend over 2 hours.
 
 The Smooth slope button (or `y`) is a calmer version of it: the straight line that best fits the trend over as much time as the
 trend itself looks at (with 7 days, the trend of the day and of the 7 before it). It never looks ahead either, but it turns later:
@@ -114,6 +124,9 @@ Swiping sideways still moves in time.
 - Alarms and markers are kept in `mine.json` and reach the page as
   `mine-SYMBOL.js`; both are git-ignored, as are the alarm hits
   (`store/*/hits-DAY.json`), so the published copy shows prices only.
+- A volume alarm (`+ volume alarm`, or a click in the Vol/min graph in add-alarm mode) goes off when at least that many shares
+  trade in one minute, and again only after 5 minutes in a row under the level. The opening minute and the closing auction
+  don't count. A company with one has its volume read every minute, or less often when the request budget is short.
 - Alarms are spoken with `~/.claude/bin/claude-done` (Piper voice). With
   `stock mail --to ADDR --account N` they are also emailed through `gic-bin`
   (the address is kept in the git-ignored `mail.json`), followed by an email for

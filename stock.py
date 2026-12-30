@@ -9,7 +9,8 @@
                                         is how often their volume is read (default 300, at least 30)
   stock stop [SYM...]                   stop tracking all companies, or only the named ones
   stock alarm SYM [ALARM...]            add alarms, e.g. '>=1095:sell' '<=1080:COST dropped below 1080'
-              [--rm PRICE] [--clear]    remove the alarm(s) at PRICE, or all of the company's alarms
+                                        or on volume, shares traded in one minute: 'vol>=500K' 'vol>=1.2M:USAR is busy'
+              [--rm PRICE] [--clear]    remove the alarm(s) at PRICE (or --rm vol500K), or all of the company's alarms
                                         (alarms on a moving average are set on the page: the bell on its label)
   stock open [SYM]                      open the page in the browser
   stock markers SYM [--rm T]           list the notes pinned on the chart (add them by clicking it)
@@ -73,6 +74,9 @@ MIN_EVERY = 2
 REFILL_DAYS = 7                     # on start, holes of this many days back are filled from Yahoo
 VOL_EVERY = 300                     # seconds between reads of the session's volume (one request per company);
 MIN_VOL_EVERY = 30                  # a company's own "vol_every" in stocks.json (stock start --vol-every) overrides it
+VOL_ALARM_EVERY = 60                # a company with a volume alarm: its volume is read this often, or as often as the budget allows
+VOL_QUIET = 5                       # minutes in a row under a volume alarm's level before it can go off again
+VOL_LATE = 10                       # minutes: a busy minute learned of later than this is noted, not spoken
 # finest bars Yahoo serves by age: (interval, reaches back N days, at most N days per request)
 GRAINS = [("1m", 29, 7), ("5m", 59, 59), ("60m", 729, 729), ("1d", 36500, 3650)]
 
@@ -157,8 +161,24 @@ def est_per_hour(everies, vol_everies):
     return n + sum(-(-3600 // v) for v in vol_everies)     # plus each company's volume reads
 
 
-def est_entries(entries):
-    return est_per_hour([e["every"] for e in entries], [e.get("vol_every") or VOL_EVERY for e in entries])
+def vol_everies(entries, budget):
+    """Seconds between volume reads of each company. Those with a volume alarm share what the budget has left,
+    so an alarm never slows the prices down."""
+    base = [max(MIN_VOL_EVERY, int(e.get("vol_every") or VOL_EVERY)) for e in entries]
+    alarmed = [i for i, e in enumerate(entries) if base[i] > VOL_ALARM_EVERY and any(a.get("vol") for a in e.get("alarms") or [])]
+    if alarmed:
+        left = budget - est_per_hour([e["every"] for e in entries], base)
+        free = max(0, left) + sum(3600 // base[i] for i in alarmed)
+        each = free // len(alarmed)          # reads per hour
+        every = max(VOL_ALARM_EVERY, -(-3600 // each) if each else VOL_EVERY)
+        for i in alarmed:
+            base[i] = min(base[i], every)
+    return base
+
+
+def est_entries(entries, budget=0):
+    """budget: count the reads for volume alarms that fit in it."""
+    return est_per_hour([e["every"] for e in entries], vol_everies(entries, budget))
 
 
 # ---------------------------------------------------------------- config
@@ -423,6 +443,8 @@ def ma_key(ma):
 def akey(a):
     if a.get("ma"):              # on a moving average, or a % off it: its price moves, so it can't be the key
         return f"{a['op']}{ma_key(a['ma'])}{a['off']:+g}%"
+    if a.get("vol"):
+        return f"{a['op']}vol{int(a['vol'])}"
     return f"{a['op']}{float(a['price'])}"
 
 
@@ -690,7 +712,7 @@ def write_mine(sym, e, hits=None):
     """mine-SYM.js, the page's alarms and markers, from the saved list (not a tracker's copy, which
     lags behind an edit until its next poll); hits by alarm key, read from the store when not given."""
     hits = load_hits(sym, session_of(sym)) if hits is None else hits
-    alarms = [{**a, "price": None if a.get("ma") else float(a["price"]), "hits": hits.get(akey(a), [])} for a in e.get("alarms") or []]
+    alarms = [{**a, "price": level_of(a), "hits": hits.get(akey(a), [])} for a in e.get("alarms") or []]
     wjs(f"mine-{sym}.js", "onMine", {"symbol": sym, "alarms": alarms, "markers": [norm_marker(m) for m in e.get("markers") or []]})
 
 
@@ -703,6 +725,11 @@ def write_static(sym, c, state):
     alarms = [{"price": None, **a, "armed": False, "hits": hits.get(akey(a), [])} for a in e.get("alarms", [])]
     write_data(sym, days=c["defaults"]["days"], pts=load_day(sym, session), session=session, meta=load_meta(sym), alarms=alarms,
                state=state, every=e.get("every"), hist_version=hv)
+
+
+def level_of(a):
+    """An alarm's price; None on a moving average (it moves) and on volume (it has none)."""
+    return None if a.get("ma") or a.get("vol") else float(a["price"])
 
 
 def hit(a, p):
@@ -911,11 +938,14 @@ class Track:
         cur = self.pts[-1][1] if self.pts else None
         old = {akey(a): a for a in getattr(self, "alarms", [])}
         self.alarms = []
-        saved = [{**a, "price": None if a.get("ma") else float(a["price"])} for a in e.get("alarms", [])]
+        saved = [{**a, "price": level_of(a)} for a in e.get("alarms", [])]
         self.levels(saved)
         for a in saved:
             k = akey(a)
-            armed = old[k]["armed"] if k in old else (cur is None or not hit(a, cur))
+            if a.get("vol"):             # only minutes from now on; one already busy doesn't count as news
+                a["since"] = old[k]["since"] if k in old else now_ms() // 60000 * 60000
+                a["busy"] = old[k]["busy"] if k in old else max((t for t, _, v in self.vol if v >= a["vol"]), default=0)
+            armed = not a.get("vol") and (old[k]["armed"] if k in old else (cur is None or not hit(a, cur)))
             self.alarms.append({**a, "armed": armed, "hits": hits.get(k, [])})
 
     def levels(self, alarms, new=None):
@@ -991,8 +1021,41 @@ class Track:
                 self.email(f"{self.sym} falling fast: {p:,.2f}, {(p / top - 1) * 100:+.1f}% in {FAST_MIN} min", t, p,
                            f"It was {top:,.2f} within the last {FAST_MIN} minutes. (At most one of these per company every 30 min.)")
         if fired:
-            wjson(os.path.join(sdir(self.sym), f"hits-{self.session}.json"),
-                  {akey(a): a["hits"] for a in self.alarms})
+            self.save_hits()
+
+    def save_hits(self):
+        wjson(os.path.join(sdir(self.sym), f"hits-{self.session}.json"),
+              {akey(a): a["hits"] for a in self.alarms})
+
+    def check_vol(self):
+        """The alarms on volume: at least that many shares in one minute. The opening minute and the closing auction
+        are left out: they are huge every day, and Yahoo's may hold the trades of before the open and after the close.
+        The minute still going on counts as soon as it gets there. Again only after VOL_QUIET minutes under the level."""
+        fired = False
+        for a in self.alarms:
+            if not a.get("vol"):
+                continue
+            for t, _, v in self.vol:
+                if t <= a["busy"] or t < a["since"] or v < a["vol"]:
+                    continue
+                o, c = regular(ny_day(t), self.allday)
+                if not self.allday and not o + 60000 <= t < c:
+                    continue
+                again, a["busy"] = t - a["busy"] <= VOL_QUIET * 60000, t
+                if again:
+                    continue
+                fired = True
+                a["hits"].append([t, v, now_ms()])
+                late = now_ms() - t > (VOL_LATE + 1) * 60000
+                log(f"ALARM {self.sym} {akey(a)}: {v:,} in the minute of {datetime.fromtimestamp(t / 1000):%H:%M}" + (" (learned late, not spoken)" if late else ""))
+                if late:
+                    continue
+                subprocess.Popen([SAY, a["say"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if self.pts:
+                    self.email(f"{self.sym} volume {short(v)} in a minute: {a['say']}", now_ms(), self.pts[-1][1],
+                               f"{v:,} traded in the minute of {datetime.fromtimestamp(t / 1000):%H:%M}; the alarm is at {a['vol']:,}.")
+        if fired:
+            self.save_hits()
 
     def email(self, subject, t, p, what):
         mail = load_mail()
@@ -1014,6 +1077,7 @@ class Track:
         if rows:
             merge_vol(self.sym, rows)
             self.vol = load_vol(self.sym, self.session)
+            self.check_vol()
 
     def refresh_vol(self, ext):
         """The volume bars since the last one read (it may have grown since), one request."""
@@ -1037,7 +1101,8 @@ class Track:
 
 class Api(BaseHTTPRequestHandler):
     """POST /alarm {token, symbol, op, price, say}   POST /alarm/remove {token, symbol, op, price}
-    On a moving average, instead of price: ma {type, n, bar} and off, the % from it (0, -20...)."""
+    On a moving average, instead of price: ma {type, n, bar} and off, the % from it (0, -20...).
+    On volume, instead of price: vol, the shares traded in one minute."""
     token = None
 
     def reply(self, code, obj):
@@ -1066,7 +1131,8 @@ class Api(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "bad token: reload the page"})
             sym = str(req.get("symbol", "")).upper()
             if self.path == "/alarm":
-                a = (make_ma_alarm(sym, req.get("op"), req["ma"], req.get("off"), req.get("say")) if req.get("ma") else
+                a = (make_vol_alarm(sym, req["vol"], req.get("say")) if req.get("vol") is not None else
+                     make_ma_alarm(sym, req.get("op"), req["ma"], req.get("off"), req.get("say")) if req.get("ma") else
                      make_alarm(sym, req.get("op"), req.get("price"), req.get("say")))
                 alarms = edit_alarms(sym, add=[a])
                 log(f"{sym}: alarm {akey(a)} \"{a['say']}\" set from the page")
@@ -1081,7 +1147,8 @@ class Api(BaseHTTPRequestHandler):
                 log(f"ranges set from the page: {' '.join(settings['ranges'])}, {settings['days']} days")
                 return self.reply(200, {"ok": True, **settings, "note": note})
             elif self.path == "/alarm/remove":
-                key = akey(make_ma_alarm(sym, req.get("op"), req["ma"], req.get("off")) if req.get("ma") else
+                key = akey(make_vol_alarm(sym, req["vol"]) if req.get("vol") is not None else
+                           make_ma_alarm(sym, req.get("op"), req["ma"], req.get("off")) if req.get("ma") else
                            {"op": req.get("op"), "price": req.get("price")})
                 alarms = edit_alarms(sym, remove=[key])
                 log(f"{sym}: alarm {key} removed from the page")
@@ -1182,6 +1249,9 @@ def run():
                     log(f"{sym}: tracking started, every {e.get('every')}s")
                     tracks[sym] = Track(sym, c)
                     tracks[sym].write("tracking")
+            for sym, every in zip(want, vol_everies(list(want.values()), c["defaults"]["budget"])):
+                tracks[sym].vol_every = every
+                tracks[sym].vol_due = min(tracks[sym].vol_due, time.time() + every)
             if not tracks:
                 log("nothing to track, tracker exiting")
                 shutdown("stopped")
@@ -1450,6 +1520,31 @@ def make_alarm(sym, op, price, words=None):
             "say": words or f"{sym} {'reached' if op == '>=' else 'dropped below'} {price:g}"}
 
 
+def short(v):
+    """1234567 -> '1.23M'"""
+    for n, u in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if v >= n:
+            return f"{v / n:.2f}".rstrip("0").rstrip(".") + u
+    return f"{v:g}"
+
+
+def parse_count(s):
+    """'500K', '1.2M', '250,000' -> a whole number"""
+    m = re.fullmatch(r"([0-9]*\.?[0-9]+)([kmb]?)", str(s).replace(",", "").strip().lower())
+    if not m:
+        raise ValueError(f"not a number of shares: {s!r} (use e.g. 250000, 500K, 1.2M)")
+    return round(float(m.group(1)) * {"": 1, "k": 1e3, "m": 1e6, "b": 1e9}[m.group(2)])
+
+
+def make_vol_alarm(sym, vol, words=None):
+    """An alarm on volume: at least `vol` shares traded in one minute."""
+    vol = parse_count(vol)
+    if not 1 <= vol <= 1e12:
+        raise ValueError("the number of shares must be at least 1")
+    words = re.sub(r"[\x00-\x1f]", " ", (words or "").strip())[:100]
+    return {"op": ">=", "vol": vol, "say": words or f"{sym} volume is high"}
+
+
 def ma_words(a):
     ma, off = a["ma"], a["off"]
     unit = {"1d": "day", "1h": "hour", "5m": "times 5 minute", "1m": "minute"}[ma["bar"]]
@@ -1481,7 +1576,7 @@ def edit_alarms(sym, add=(), remove=(), clear=False):
         if clear:
             e["alarms"] = []
         for r in remove:
-            e["alarms"] = [x for x in e["alarms"] if akey(x) != r and (x.get("ma") or str(float(x["price"])) != str(r))]
+            e["alarms"] = [x for x in e["alarms"] if akey(x) != r and (level_of(x) is None or str(float(x["price"])) != str(r))]
         for a in add:
             e["alarms"] = [x for x in e["alarms"] if akey(x) != akey(a)] + [a]
         e["alarms"].sort(key=lambda x: -(x.get("price") or 0))     # those on averages last
@@ -1565,17 +1660,25 @@ def cmd_alarm(a):
     sym = a.symbol.upper()
     add = []
     for spec in a.alarms:
+        m = re.fullmatch(r"vol\s*>=\s*([^:]+)(?::(.*))?", spec, re.I)
+        if m:
+            try:
+                add.append(make_vol_alarm(sym, m.group(1), m.group(2)))
+            except ValueError as ex:
+                sys.exit(str(ex))
+            continue
         m = re.fullmatch(r"(>=|<=)\s*([0-9.]+)(?::(.*))?", spec)
         if not m:
-            sys.exit(f"bad alarm {spec!r}: use '>=PRICE:words' or '<=PRICE:words'")
+            sys.exit(f"bad alarm {spec!r}: use '>=PRICE:words', '<=PRICE:words' or 'vol>=SHARES:words'")
         add.append(make_alarm(sym, m.group(1), m.group(2), m.group(3)))
     try:
-        alarms = edit_alarms(sym, add, [float(a.rm)] if a.rm is not None else [], a.clear)
+        rm = [] if a.rm is None else [f">=vol{parse_count(a.rm[3:].lstrip('>='))}"] if a.rm.lower().startswith("vol") else [float(a.rm)]
+        alarms = edit_alarms(sym, add, rm, a.clear)
     except ValueError as ex:
         sys.exit(str(ex))
     e = {"alarms": alarms}
     for x in e["alarms"]:
-        print(f"  {sym} {x['op']} {ma_words(x) if x.get('ma') else format(x['price'], 'g')}  says \"{x['say']}\"")
+        print(f"  {sym} {x['op']} {ma_words(x) if x.get('ma') else format(x['vol'], ',') + ' shares in a minute' if x.get('vol') else format(x['price'], 'g')}  says \"{x['say']}\"")
     if not e["alarms"]:
         print(f"  {sym}: no alarms")
 
@@ -1598,7 +1701,7 @@ def cmd_status(a):
     c = load_cfg()
     pid = tracker_pid()
     tracked = [e for e in c["symbols"] if e.get("tracking")]
-    est = est_entries(tracked) if tracked else 0
+    est = est_entries(tracked, c['defaults']['budget']) if tracked else 0
     print(f"tracker: {'running (pid ' + str(pid) + ')' if pid else 'not running'}"
           f" · {est} requests/hour of a {c['defaults']['budget']} budget")
     m = read_js("market.js")
@@ -1713,7 +1816,7 @@ def main():
     s.set_defaults(fn=cmd_start)
     s = sub.add_parser("stop"); s.add_argument("symbols", nargs="*"); s.set_defaults(fn=cmd_stop)
     s = sub.add_parser("alarm"); s.add_argument("symbol"); s.add_argument("alarms", nargs="*")
-    s.add_argument("--rm", type=float); s.add_argument("--clear", action="store_true"); s.set_defaults(fn=cmd_alarm)
+    s.add_argument("--rm"); s.add_argument("--clear", action="store_true"); s.set_defaults(fn=cmd_alarm)
     s = sub.add_parser("open"); s.add_argument("symbol", nargs="?"); s.set_defaults(fn=cmd_open)
     s = sub.add_parser("markers"); s.add_argument("symbol"); s.add_argument("--rm", type=int)
     s.set_defaults(fn=cmd_markers)
