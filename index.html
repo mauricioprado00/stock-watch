@@ -106,6 +106,8 @@
   .chip .ed { font:inherit; color:inherit; } .chip .ed:hover { background:none; text-decoration:underline; }
   #maList .chip .ed:hover { text-decoration:none; }
   #maList .chip .bell { font-size:11px; filter:grayscale(1); opacity:.45; } #maList .chip .bell:hover { opacity:1; }
+  #maList .chip .eye { font-size:12px; } #maList .chip.off { opacity:.55; border-style:dashed; } #maList .chip.off .ed { text-decoration:line-through; } #maList .chip.off .eye { filter:grayscale(1); opacity:.6; }
+  #maAll { background:none; border:1px solid var(--grid); border-radius:20px; color:var(--muted); font:inherit; padding:2px 10px; cursor:pointer; flex:none; } #maAll:hover { color:var(--fg); }
   #maList .chip .bell.on { filter:none; opacity:1; }
   #maList .chip .ed { display:inline-flex; gap:6px; align-items:center; font:inherit; color:inherit; padding:2px 0; }
   #maList .chip .ed:hover { background:none; color:var(--fg); }
@@ -872,6 +874,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === '?') { showHelp(); return; }
   if (e.key === 'm') { e.preventDefault(); openMA(); return; }
+  if (e.key === 'S') { e.preventDefault(); maToggle(); return; }
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
   if (e.key === 'V') { e.preventDefault(); setBars(!showBars); return; }
@@ -1369,6 +1372,7 @@ function showHelp() {
     <tr><td>${k('a')}</td><td>add-alarm mode on / off: click a price to set an alarm, click an alarm line to remove it. Click in the Vol/min graph for an alarm on volume</td></tr>
     <tr><td>+ volume alarm</td><td>an alarm for when at least so many shares are traded in one minute; click its words to change it</td></tr>
     <tr><td>${k('m')} or MA</td><td>add a moving average line: how many bars, the bar size, simple or exponential; dashed lines a set % below or above it (e.g. −20 and −35); click its label to edit it, 🔔 sets an alarm on it for this stock, × removes it</td></tr>
+    <tr><td>${k('S')} or 👁</td><td>hide / show the averages: S for all of them, 👁 on a label for that one. Hidden ones keep their settings, and their alarms stay on</td></tr>
     <tr><td>${k('v')} or Vol</td><td>show / hide the wave of the volume behind the price: the higher, the more shares traded per minute</td></tr>
     <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
     <tr><td>${k('s')} or dy/dx</td><td>show / hide the slope of the price under the chart: how fast it rises (green) or falls (red), smoothed over the time written on it</td></tr>
@@ -1577,9 +1581,9 @@ function renderMA() {          // the labels under the header; rebuilt only when
   if (sig !== maSig) {
     maSig = sig;
     box.classList.toggle('some', maLines.length > 0);
-    box.innerHTML = maLines.map(l => `<span class="chip"><button class="ed" data-e="${maKey(l)}" title="edit this line"><span class="sw" style="background:${l.color}"></span>${maName(l)} <b></b><span class="bd"></span></button>` +
+    box.innerHTML = maLines.map(l => `<span class="chip${l.off ? ' off' : ''}"><button class="eye" data-h="${maKey(l)}" aria-pressed="${!l.off}" title="${l.off ? 'show' : 'hide'} this line (S: all of them)" aria-label="${l.off ? 'Show' : 'Hide'} ${maName(l)}">👁</button><button class="ed" data-e="${maKey(l)}" title="edit this line"><span class="sw" style="background:${l.color}"></span>${maName(l)} <b></b><span class="bd"></span></button>` +
       `<button class="bell" data-a="${maKey(l)}" aria-label="Alarm on ${maName(l)}">🔔</button>` +
-      `<button data-k="${maKey(l)}" title="remove this line" aria-label="Remove ${maName(l)}">×</button></span>`).join('');
+      `<button data-k="${maKey(l)}" title="remove this line" aria-label="Remove ${maName(l)}">×</button></span>`).join('') + (maLines.length > 1 ? `<button id="maAll" title="hide or show every average (S)">${maLines.some(l => !l.off) ? 'hide all' : 'show all'}</button>` : '');
   }
   maLines.forEach((l, i) => {
     const {vals, bars} = maValues(l), v = vals.length ? vals[vals.length - 1] : NaN, el = box.children[i].querySelector('b');
@@ -1592,7 +1596,15 @@ function renderMA() {          // the labels under the header; rebuilt only when
     bell.title = `${on ? 'has an alarm' : 'no alarm'} on ${SYM} · click to add one`;
   });
 }
+function maToggle(key) {        // hide or show one line, or without a key all of them; a hidden one keeps its settings and its alarms
+  if (!maLines.length) { toast('No averages yet: press m to add one.'); return; }
+  const off = maLines.some(l => !l.off);
+  maLines = maLines.map(l => key && maKey(l) !== key ? l : {...l, off: key ? !l.off : off}); maSave();
+}
 $('maList').onclick = e => {
+  if (e.target.closest('#maAll')) { maToggle(); return; }
+  const eye = e.target.closest('button[data-h]');
+  if (eye) { maToggle(eye.dataset.h); return; }
   const ed = e.target.closest('button[data-e]');
   if (ed) { openMA(maLines.find(l => maKey(l) === ed.dataset.e)); return; }
   const bell = e.target.closest('button[data-a]');
@@ -2163,7 +2175,7 @@ function openMA(edit) {          // edit: the line to change; without it, new on
       const bar = $('maBar').value, type = $('maType').value, next = [...maLines], bands = parseBands($('maBands').value);
       if (edit) {
         if (ns.length > 1) throw new Error('Enter one number of bars.');
-        const l = {...edit, n: ns[0], bar, type, bands}, i = next.findIndex(o => maKey(o) === maKey(edit));
+        const l = {...edit, off: false, n: ns[0], bar, type, bands}, i = next.findIndex(o => maKey(o) === maKey(edit));
         if (next.some((o, k) => k !== i && maKey(o) === maKey(l))) throw new Error('That line is already on the chart.');
         if (i < 0) throw new Error('That line was removed.');
         if (maKey(l) !== maKey(edit)) maCache.delete(maKey(edit));
@@ -2339,7 +2351,7 @@ function draw() {
   const auto = showCandles || showMacd ? autoBar(pts, multi, (v1 - v0) / 60000, W - 80) : null;
   const cTf = showCandles && candleBar.get(auto), cs = showCandles && candles(cTf);
   if (cs) for (let k = cs.id[Math.max(0, lastAtOrBefore(cs.a, pts[0][0]))], e = cs.id[Math.max(0, lastAtOrBefore(cs.a, pts[n - 1][0]))]; k <= e; k++) { if (cs.l[k] < lo) lo = cs.l[k]; if (cs.h[k] > hi) hi = cs.h[k]; }
-  const mas = maLines.map(l => {   // each average at the points shown; in view too when reasonably close
+  const mas = maLines.filter(l => !l.off).map(l => {   // each average at the points shown; in view too when reasonably close
     const {vals, ends, a} = maValues(l), v = new Float64Array(n);
     const every = l.bar === '1d' ? !multi || edge && r.day : !!edge;     // within a day a day bar has no closes to join: the value at every price
     let j = lastAtOrBefore(a, pts[0][0]), mlo = Infinity, mhi = -Infinity;

@@ -34,6 +34,7 @@ Each line can have dashed lines a set percentage below or above it (-20, -35); c
 The bell on its label sets an alarm, with your own words, for when the stock shown reaches the average or one
 of its dashed lines. The lines are on every stock, their alarms only on the one you set them on; the tracker
 checks them, so they go off with the page closed too. They count extended hours, whether shown or not.
+The 👁 on a label hides or shows that average, and `S` all of them; hidden ones keep their settings and alarms.
 
 The Vol button (or `v`) draws the volume as a smooth wave behind the price, on any range and in history too.
 It always fits the chart: height is in proportion to the shares traded per minute in the time shown, except the
