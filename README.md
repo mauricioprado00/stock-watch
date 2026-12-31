@@ -20,9 +20,11 @@ stock stop
 stock open COST              # the page in the browser
 ```
 
-`stock --help` lists every command. On the page, `?` shows the keys: switch
-stocks and ranges, page back through history, set alarms and markers, drag to
-measure.
+`stock --help` lists every command. On the page, `?` lists every key and
+gesture: type to search, the arrows to move, Enter to do it.
+
+The ▴ at the top (or `L`) folds the list of stocks into one line with the day's biggest moves, up or down, as many as fit.
+The ▴ by the ranges (or `i`) hides the buttons: every row of intervals, the graphs' buttons, the list of alarms, the alarm and marker buttons, the settings (⚙), and the averages' labels.
 
 The MA button (or `m`) adds moving average lines: number of bars, bar size (1m,
 5m, 1h, 1 day), simple or exponential. They are worked out from every stored

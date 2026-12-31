@@ -17,6 +17,8 @@
   nav a.on { border-color:var(--line); background:#1b2433; }
   nav a b { font-weight:600; letter-spacing:.3px; }
   nav a .p { color:var(--muted); }
+  #listBtn { flex:none; background:none; border:1px solid var(--grid); border-radius:7px; color:var(--muted); font:inherit; padding:5px 10px; cursor:pointer; white-space:nowrap; } #listBtn:hover { color:var(--fg); border-color:#3a404d; }
+  nav.folded { flex-wrap:nowrap; } nav.folded a { flex:none; } nav.folded #clock { white-space:nowrap; }
   nav a.alarm { box-shadow:0 0 0 2px var(--alarm); }
   nav a.off { opacity:.5; }
   nav a .dot { font-size:9px; align-self:center; }
@@ -51,9 +53,16 @@
                      font:inherit; font-weight:600; }
   .rchips { display:flex; flex-wrap:wrap; gap:6px; }
   .rchips .chip { padding-left:10px; }
-  #modal table.keys { border-collapse:collapse; width:100%; }
-  #modal table.keys td { padding:5px 6px; border-top:1px solid #262a33; vertical-align:top; }
-  #modal table.keys td:first-child { white-space:nowrap; width:1%; padding-right:14px; }
+  #modal.help { width:min(1080px, 95vw); display:flex; flex-direction:column; overflow:hidden; padding:16px 18px 12px; }
+  #helpL { overflow-y:auto; min-height:0; margin:10px 0 0; } #helpL .cols { columns:3 270px; column-gap:16px; }
+  #helpL h4 { margin:0; padding:8px 8px 3px; font-size:11px; font-weight:600; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); break-after:avoid; }
+  #helpL .it { display:flex; gap:10px; align-items:center; padding:2px 8px; border-radius:6px; break-inside:avoid; cursor:pointer; line-height:1.45; }
+  #helpL .it.look { cursor:default; } #helpL .it .k { flex:none; min-width:58px; color:var(--muted); font-size:12px; } #helpL .it .n { flex:1; min-width:0; }
+  #helpL .it.on { background:#24406b; } #helpL .it.on .k { color:var(--fg); }
+  #helpL .st { flex:none; font-size:11px; color:var(--muted); } #helpL .st.yes { color:var(--up); }
+  #helpL .none { padding:14px 8px; color:var(--muted); }
+  #helpD { flex:none; height:64px; overflow-y:auto; margin-top:8px; padding:8px 8px 0; border-top:1px solid #333a47; font-size:13px; color:#c4c9d4; }
+  #helpF { flex:none; margin-top:6px; padding:0 8px; font-size:12px; color:var(--muted); }
   #wrap { position:relative; flex:1; min-height:240px; margin:0 12px; }
   canvas { position:absolute; inset:0; width:100%; height:100%; }
   #tip { position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--grid);
@@ -81,6 +90,8 @@
   .chip button:hover { color:var(--fg); background:#2a2f3a; }
   #addAlarm, #addVolAlarm { background:var(--panel); color:var(--muted); border:1px dashed #3a404d; padding:2px 10px;
               border-radius:14px; cursor:pointer; font:inherit; font-size:13px; }
+  /* buttons hidden (i): the date and the button that brings them back stay; so does + alarm while it is on */
+  body.bare #addAlarm:not(.on), body.bare #addVolAlarm, body.bare #alarmList, body.bare #mShow, body.bare #ranges > button:not(#intBtn):not(#jumpBtn) { display:none !important; }
   #addAlarm:hover, #addVolAlarm:hover { color:var(--fg); }
   #addAlarm.on { color:#111; border-style:solid; font-weight:600; }
   #wrap.adding canvas { cursor:crosshair; }
@@ -184,6 +195,7 @@
     #addAlarm kbd { display:none; }
     #alarmList .chip button, #maList .chip button { font-size:18px; padding:4px 8px; }
     #alarmList .chip .ed { font-size:12px; padding:4px 2px; }
+    #modal.help { padding:12px; } #helpD { height:112px; } #helpF .kb { display:none; } #helpL .it { padding:7px 8px; }
     #modal input, #modal select { font-size:16px; }      /* smaller makes iPhones zoom in */
     #find { top:12px; }
     #toast { width:max-content; max-width:92vw; }
@@ -199,7 +211,7 @@
 </head>
 <body>
 <div id="banner" title="click to dismiss"></div>
-<nav id="nav"><button id="findBtn" title="find a stock" aria-label="Find a stock">🔍</button><span id="links" style="display:contents"></span><span id="clock"></span></nav>
+<nav id="nav"><button id="findBtn" title="find a stock" aria-label="Find a stock">🔍</button><button id="listBtn" aria-controls="links"></button><span id="links" style="display:contents"></span><span id="clock"></span></nav>
 <header>
   <span id="sym">—</span>
   <span id="price">—</span>
@@ -211,7 +223,7 @@
   <button id="addAlarm" title="add an alarm: click a price on the chart (key a)">+ alarm <kbd>a</kbd></button>
   <button id="addVolAlarm" title="add an alarm on volume: when many shares are traded in one minute">+ volume alarm</button>
   <span id="mShow" title="what markers show, on every chart"></span>
-  <div id="ranges"><span id="rangeBtns" style="display:contents"></span>
+  <div id="ranges"><button id="intBtn"></button><span id="rangeBtns" style="display:contents"></span>
     <button id="candleBtn" title="draw the price as candles instead of a line (k)">Candles</button>
     <button id="volBtn" title="show / hide the wave of the volume behind the price (v)">Vol</button>
     <button id="slopeBtn" title="show / hide the slope of the price under the chart: how fast it rises or falls (s)">dy/dx</button>
@@ -343,11 +355,22 @@ function stateOf(sym) {
 
 const curRange = () => rangeLabel;
 let navShown = null;
+let showList = localStorage.getItem('stockwatch.list') !== 'off';
+function setList(on) {           // show or hide the stocks at the top
+  showList = on; localStorage.setItem('stockwatch.list', on ? 'on' : 'off');
+  navShown = null; navRender(); draw();
+}
+$('listBtn').onclick = () => setList(!showList);
+const moveOf = s => { const q = Q[s]; return q && q.price != null && q.prevClose ? (q.price - q.prevClose) / q.prevClose * 100 : null; };
+addEventListener('resize', () => { if (!showList) navRender(); });
 function navRender() {
-  const syms = (window.SYMBOLS || []).map(e => e.symbol);
+  const all = (window.SYMBOLS || []).map(e => e.symbol);
+  // folded: only the biggest moves, up or down, as many as fit in the line
+  const syms = showList ? all : all.filter(s => moveOf(s) != null).sort((a, b) => Math.abs(moveOf(b)) - Math.abs(moveOf(a))), lb = $('listBtn'), lt = showList ? '▴' : `${all.length} stocks ▾`;
+  $('nav').classList.toggle('folded', !showList);
+  if (lb.textContent !== lt) { lb.textContent = lt; lb.title = showList ? 'show only the biggest moves (L)' : 'show every stock (L)'; lb.setAttribute('aria-label', lb.title); lb.setAttribute('aria-expanded', showList); }
   $('links').innerHTML = syms.map(s => {
-    const q = Q[s], st = stateOf(s);
-    const ch = q && q.price != null && q.prevClose ? (q.price - q.prevClose) / q.prevClose * 100 : null;
+    const q = Q[s], st = stateOf(s), ch = moveOf(s);
     const cls = ch == null ? '' : ch >= 0 ? 'up' : 'down';
     return `<a href="index.html?s=${s}&r=${curRange()}" title="${st.text}"
       class="${s === SYM ? 'on' : ''} ${q && q.alarmHit ? 'alarm' : ''} ${st.k === 'live' ? '' : 'off'}">
@@ -355,6 +378,14 @@ function navRender() {
       <b>${s}</b><span class="p">${q && q.price != null ? fmt(q.price) : '…'}</span>
       <span class="${cls}">${ch == null ? '' : (ch >= 0 ? '+' : '') + fmt(ch) + '%'}</span></a>`;
   }).join('');
+  if (!showList) {
+    const nav = $('nav'), cs = getComputedStyle(nav), as = [...$('links').children];
+    let room = nav.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 12;
+    for (const id of ['findBtn', 'listBtn', 'clock']) if ($(id).offsetWidth) room -= $(id).offsetWidth + 6;
+    let k = 0; for (; k < as.length && (room -= as[k].offsetWidth + 6) >= 0; k++);
+    as.slice(Math.max(1, k)).forEach(a => a.remove());
+    return;
+  }
   const box = $('links'), on = box.querySelector('a.on');     // on a phone the list scrolls: start at the open stock
   if (on && navShown !== SYM && box.scrollWidth > box.clientWidth) {
     navShown = SYM;
@@ -872,8 +903,10 @@ document.addEventListener('keydown', e => {
     if (e.shiftKey || !r || r.day) return step(dir);           // a whole period
     return pan(dir * r.minutes * 60000 / 10);                   // a tenth of the range
   }
-  if (e.key === '?') { showHelp(); return; }
+  if (e.key === '?') { e.preventDefault(); showHelp(); return; }
   if (e.key === 'm') { e.preventDefault(); openMA(); return; }
+  if (e.key === 'i') { e.preventDefault(); setInts(!showInts); return; }
+  if (e.key === 'L') { e.preventDefault(); setList(!showList); return; }
   if (e.key === 'S') { e.preventDefault(); maToggle(); return; }
   if (e.key === 'a' || e.key === 'A') { setAddMode(!addMode); return; }
   if (e.key === 'v') { e.preventDefault(); setVol(!showVol); return; }
@@ -1152,6 +1185,7 @@ function alarmClick(y, force) {
 cv.addEventListener('click', e => alarmClick(e.offsetY));
 
 function modal(html, onOk) {
+  $('modal').className = '';
   $('modal').innerHTML = html;
   $('modalBg').style.display = 'flex'; modalOpen = true;
   const close = () => { $('modalBg').style.display = 'none'; modalOpen = false; };
@@ -1355,45 +1389,126 @@ function openMarker(m, p) {
   const f = cat === 'other' ? $('mLabel') : $('mDetails'); f.focus(); f.select();
 }
 
+// Every shortcut and gesture: [name, keys shown, what it does, keys to press for it (none: only to read), whether it is on].
+// A new key in the keydown handler needs its line here.
+const HELP = [
+  ['Stocks', [
+    ['Find a stock', ['/'], 'Type a symbol or a company name (sndk, sandisk), ↑ ↓ to pick, Enter to open.', ['/']],
+    ['Next stock', ['`'], 'Opens the next stock of the list, keeping the range.', ['`']],
+    ['Previous stock', ['~'], 'Opens the stock before this one in the list, keeping the range.', ['~']],
+    ['List of stocks', ['L'], 'Fold / unfold the list at the top (or ▴). Folded, it is one line with the biggest moves of the day, up or down, as many as fit.', ['L'], () => showList]]],
+  ['Time', [
+    ['Longer range', ['#'], 'The next longer of your ranges: 1h, 2h, 4h, Day…', ['#']],
+    ['Shorter range', ['@'], 'The next shorter of your ranges.', ['@']],
+    ['Back a little', ['←'], 'Moves back a tenth of the range; a whole day on Day. Or swipe sideways on a touchpad.', ['ArrowLeft']],
+    ['Forward a little', ['→'], 'Moves forward a tenth of the range; a whole day on Day.', ['ArrowRight']],
+    ['Previous period', ['g', 'p'], 'Looks back in history by a whole range. Shift and ← does the same.', ['g', 'p']],
+    ['Next period', ['g', 'n'], 'Forward by a whole range. Shift and → does the same.', ['g', 'n']],
+    ['Back to live', ['g', 'l'], 'Returns to the latest prices.', ['g', 'l']],
+    ['Jump to a date', ['d'], 'A date, and a time on ranges shorter than a day (or 📅).', ['d']],
+    ['Pre-market and after hours', ['e'], 'Show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart.', ['e'], () => showExt],
+    ['Opens and closes only', ['o'], 'Only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom. Markers from the hours between are hidden, and days with only hourly prices are left out.', ['o'], () => edgesOn()],
+    ['Buttons and intervals', ['i'], 'Show / hide the buttons (or ▴ by the ranges): every row of intervals, the graphs’ buttons, the list of alarms, + alarm, + volume alarm, markers, ⚙, and the averages’ labels. The graphs, lines and alarms stay as they are set, and every key still works.', ['i'], () => showInts]]],
+  ['On the price', [
+    ['Candles', ['k'], 'Draws the price as candles, green when it closed above its open. The buttons above the chart set the time each covers; zoom follows the time shown. Earlier days have one price a minute, so wicks can be a little shorter than a broker’s.', ['k'], () => showCandles],
+    ['Add a moving average', ['m'], 'How many bars, their size, simple or exponential, and dashed lines a set % below or above it. On its label: click to edit, 🔔 sets an alarm on it for this stock, 👁 hides it, × removes it.', ['m']],
+    ['Moving averages', ['S'], 'Hide / show all the averages; 👁 on a label is for that one. Hidden ones keep their settings, and their alarms stay on.', ['S'], () => maLines.length ? maLines.some(l => !l.off) : null],
+    ['Volume behind the price', ['v'], 'Show / hide the wave of the volume: the higher, the more shares traded per minute.', ['v'], () => showVol]]],
+  ['Graphs below', [
+    ['MACD', ['M'], 'MACD 12 26 9 on closing prices: the line (blue: 12-bar average minus the 26-bar one), its signal (orange: 9-bar average of it) and the gap between them as bars, bright while it widens. The buttons above it set the bars.', ['M'], () => showMacd],
+    ['Volume by minute', ['V'], 'A bar for the shares traded in each minute; on longer ranges a bar covers several and shows their average. Bars far taller than the rest are cut, with a light top: point at one for its number.', ['V'], () => showBars],
+    ['Slope, dy/dx', ['s'], 'How fast the price rises (green) or falls (red), smoothed over the time written on it.', ['s'], () => showSlope],
+    ['Change of the slope, d²y/dx²', ['c'], 'Green where the slope is growing (a rise speeding up, or a fall slowing down), red where it is shrinking.', ['c'], () => showCurve],
+    ['Trend', ['t'], 'How fast the price was moving over the time before each moment, 5 seconds to 30 days. It never looks at anything later. Over days there is one value a day, as known 10 minutes after the open.', ['t'], () => showTrend],
+    ['Trend slope', ['T'], 'Green where the trend is growing, red where it is shrinking. Over days, the change since the day before; otherwise, over a 10th of the trend’s time. It never looks ahead.', ['T'], () => showTrendSlope],
+    ['Trend slope’s slope', ['u'], 'Crosses zero where Trend slope peaks (green to red) or bottoms out (red to green), a moment after the turn, as it never looks ahead.', ['u'], () => showTurn],
+    ['Smooth slope', ['y'], 'A calmer slope of the trend, over as much time as the trend itself. It turns later than Trend slope, and never looks ahead either.', ['y'], () => showSmooth]]],
+  ['Alarms and the rest', [
+    ['Add an alarm', ['a'], 'Add-alarm mode: click a price to set an alarm, or an alarm’s line to remove it. A click in the Volume by minute graph sets one on volume.', ['a'], () => addMode],
+    ['Cancel', ['Esc'], 'Leaves add-alarm mode; otherwise clears the selection; otherwise undoes the zoom.', ['Escape']],
+    ['This help', ['?'], 'Opens this list. In any dialog, Tab moves on, Enter accepts and Esc closes.']]],
+  ['Mouse and touchpad', [
+    ['Zoom', ['scroll'], 'Scroll up or down, or pinch: zooms around the pointer. Esc, or the dashed button beside the ranges, goes back.'],
+    ['Move in time', ['swipe'], 'Swipe sideways on a touchpad.'],
+    ['Measure', ['drag'], 'Drag over the line: change, time, high, low and averages of that stretch.'],
+    ['Add a marker', ['click'], 'Click the line: bought, sold, track or your own, with details such as shares and money. Click a marker to edit or delete it.'],
+    ['Stretch the prices', ['drag axis'], 'Drag the price axis up to stretch, down to squeeze; double-click it for automatic.'],
+    ['Alarm on volume', ['button'], '+ volume alarm: goes off when at least so many shares are traded in one minute. Click its words to change it.'],
+    ['What markers show', ['buttons'], 'markers: turns the category, details, price or point on or off for every marker on every chart.'],
+    ['Detail of the graphs', ['buttons'], 'How much time each value of the slopes and the trend looks at. zoom follows the time shown; the others stay the same however you zoom. d is trading days.'],
+    ['Ranges and history', ['⚙'], 'Add or remove ranges (2h, 3d, 3mo…) and set how much history is kept.']]],
+  ['On a phone', [
+    ['Move, zoom', ['drag, pinch'], 'Drag to move in time; pinch for a shorter or longer range.'],
+    ['Measure', ['hold, drag'], 'Hold, then drag along the line.'],
+    ['Read, mark', ['tap'], 'Tap to read a price; tap twice to add a marker.'],
+    ['Set an alarm', ['hold axis'], 'Hold the price axis, slide to the price and let go.']]]];
 function showHelp() {
-  const k = (...keys) => keys.map(x => `<kbd>${x}</kbd>`).join(' ');
-  modal(`<h3>Keyboard</h3><table class="keys">
-    <tr><td>${k('`')} ${k('~')}</td><td>next / previous stock</td></tr>
-    <tr><td>${k('#')} ${k('@')}</td><td>longer / shorter range</td></tr>
-    <tr><td>${k('g', 'p')} ${k('g', 'n')}</td><td>previous / next period of the current range (look back in history)</td></tr>
-    <tr><td>${k('←')} ${k('→')}</td><td>move back / forward a tenth of the range (a whole day on Day); with Shift, a whole period</td></tr>
-    <tr><td>scroll up / down</td><td>on a touchpad or with the wheel (or pinch): zoom in / out around the pointer; Esc or the dashed button beside the ranges goes back to the range</td></tr>
-    <tr><td>swipe sideways</td><td>on a touchpad, drag the chart back and forward in time</td></tr>
-    <tr><td>on a phone</td><td>drag to move in time · hold, then drag, to measure · tap to read a price · tap twice to add a marker · hold the price axis, slide and let go to set an alarm · pinch for a shorter or longer range</td></tr>
-    <tr><td>${k('g', 'l')}</td><td>back to live</td></tr>
-    <tr><td>markers: …</td><td>turn the category, details, price or point on or off for every marker on every chart</td></tr>
-    <tr><td>drag the price axis</td><td>up stretches the prices, down squeezes them · double-click the axis: automatic again</td></tr>
-    <tr><td>${k('d')} or 📅</td><td>jump to a date (and a time, on ranges shorter than a day)</td></tr>
-    <tr><td>${k('a')}</td><td>add-alarm mode on / off: click a price to set an alarm, click an alarm line to remove it. Click in the Vol/min graph for an alarm on volume</td></tr>
-    <tr><td>+ volume alarm</td><td>an alarm for when at least so many shares are traded in one minute; click its words to change it</td></tr>
-    <tr><td>${k('m')} or MA</td><td>add a moving average line: how many bars, the bar size, simple or exponential; dashed lines a set % below or above it (e.g. −20 and −35); click its label to edit it, 🔔 sets an alarm on it for this stock, × removes it</td></tr>
-    <tr><td>${k('S')} or 👁</td><td>hide / show the averages: S for all of them, 👁 on a label for that one. Hidden ones keep their settings, and their alarms stay on</td></tr>
-    <tr><td>${k('v')} or Vol</td><td>show / hide the wave of the volume behind the price: the higher, the more shares traded per minute</td></tr>
-    <tr><td>${k('e')}</td><td>show / hide pre-market (from 04:00) and after hours (to 20:00 New York), shaded on the chart</td></tr>
-    <tr><td>${k('s')} or dy/dx</td><td>show / hide the slope of the price under the chart: how fast it rises (green) or falls (red), smoothed over the time written on it</td></tr>
-    <tr><td>${k('c')} or d²y/dx²</td><td>show / hide the second derivative: green where the slope is growing (a rise speeding up, or a fall slowing down), red where it is shrinking (a rise slowing down, or a fall speeding up)</td></tr>
-    <tr><td>${k('t')} or Trend</td><td>show / hide the trend: how fast the price was moving over the time before each moment, 5 seconds to 30 days. Unlike the two above, it never looks at anything later. Over days there is one value a day, as known 10 minutes after the open</td></tr>
-    <tr><td>${k('T')} or Trend slope</td><td>show / hide the slope of the trend: green where the trend is growing, red where it is shrinking. It follows the Trend graph closely: over days, the change since the day before; otherwise, over a 10th of the trend’s time. It never looks ahead</td></tr>
-    <tr><td>${k('u')} or Trend slope’s slope</td><td>show / hide the slope of the Trend slope graph: it crosses zero where that one peaks (green to red) or bottoms out (red to green). Over days, its change since the day before; otherwise, over an 80th of the trend’s time, so it crosses a moment after the turn, as it never looks ahead</td></tr>
-    <tr><td>${k('y')} or Smooth slope</td><td>show / hide a calmer slope of the trend, over as much time as the trend itself. It turns later than Trend slope, and never looks ahead either</td></tr>
-    <tr><td>${k('k')} or Candles</td><td>draw the price as candles, green when it closed above its open. The buttons above the chart set the time each covers, 1 minute to 1 day; zoom follows the time shown. They are made from the stored prices, one a minute on earlier days, so wicks can be a little shorter than a broker’s</td></tr>
-    <tr><td>${k('M')} or MACD</td><td>show / hide MACD 12 26 9 on closing prices: the MACD line (blue: 12-bar average minus the 26-bar one), its signal (orange: 9-bar average of it) and the gap between them as bars, bright while it widens. The buttons above it set the bars, 1 minute to 1 day; zoom follows the time shown</td></tr>
-    <tr><td>${k('V')} or Vol/min</td><td>show / hide the volume at the bottom: a bar for the shares traded in each minute. On longer ranges a bar covers several minutes and shows their average per minute. Bars far taller than the rest are cut, with a light top; point at one for its number</td></tr>
-    <tr><td>detail: …</td><td>on those two graphs: how much time each value looks at. zoom follows the time shown; 5 s to 30 d stay the same however you zoom; d: trading days, which follow the trend across nights and weekends</td></tr>
-    <tr><td>${k('o')} or Open+close</td><td>show only the first and last 20 minutes of each session, side by side, on Day and longer ranges, with the change over each at the bottom; markers from the hours between are hidden, and days with only hourly prices are left out</td></tr>
-    <tr><td>${k('Esc')}</td><td>leave add-alarm mode, clear the selection, undo the zoom</td></tr>
-    <tr><td>click</td><td>add a marker on the line: a category (bought, sold, track or your own), details such as shares and money, and what to show; click a marker to edit or delete it</td></tr>
-    <tr><td>drag</td><td>select a stretch of the line: change, time, high and low</td></tr>
-    <tr><td>⚙</td><td>add or remove ranges (2h, 3d, 3mo…) and set how much history is kept</td></tr>
-    <tr><td>${k('/')}</td><td>find a stock: type a symbol or a company name (sndk, sandisk), ↑ ↓ to pick, Enter to open</td></tr>
-    <tr><td>${k('?')}</td><td>this help</td></tr></table>
-    <div class="err"></div>
-    <div class="btns"><button data-cancel style="display:none"></button><button class="primary" data-ok>Close</button></div>`, () => {});
+  const items = HELP.flatMap(([group, L]) => L.map(([name, keys, text, press, on]) => ({group, name, keys, text, press, on})));
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  let list = [], at = 0;
+  modal(`<input id="helpQ" type="text" autocomplete="off" spellcheck="false" placeholder="Search: a key or a word, e.g. macd, zoom, alarm" role="combobox" aria-expanded="true" aria-controls="helpL" aria-label="Search the shortcuts">
+    <div id="helpL" role="listbox" aria-label="Shortcuts"></div><div id="helpD" aria-live="polite"></div>
+    <div id="helpF"><span class="kb"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> move · <kbd>Enter</kbd> do it · type to search · <kbd>Esc</kbd> close</span></div>
+    <div class="err" hidden></div><button data-cancel hidden></button><button data-ok hidden></button>`, () => {});
+  $('modal').className = 'help';
+  const q = $('helpQ'), box = $('helpL'), els = () => [...box.querySelectorAll('.it')];
+  const pick = (i, scroll = true) => {
+    const E = els(); at = Math.max(0, Math.min(E.length - 1, i));
+    E.forEach((e, k) => { e.classList.toggle('on', k === at); e.setAttribute('aria-selected', k === at); });
+    const it = list[at]; if (it) q.setAttribute('aria-activedescendant', 'help' + at); else q.removeAttribute('aria-activedescendant');
+    $('helpD').textContent = it ? it.text + (it.press ? '' : it.keys[0] === '?' ? '' : ' (By hand: no key for it.)') : '';
+    $('helpD').scrollTop = 0;
+    if (scroll && it) { if (at === 0) box.scrollTop = 0; else E[at].scrollIntoView({block: 'nearest'}); }
+  };
+  const show = () => {
+    const raw = q.value.trim(), ws = raw.toLowerCase().split(/\s+/).filter(Boolean);
+    const rank = it => {           // the very key first, then the name, then the rest
+      if (it.keys.join('') === raw.replace(/\s/g, '')) return 0;
+      const n = it.name.toLowerCase(), all = `${n} ${it.keys.join(' ')} ${it.group} ${it.text}`.toLowerCase();
+      return !ws.every(w => all.includes(w)) ? null : n.startsWith(ws[0]) ? 1 : ws.every(w => n.includes(w)) ? 2 : 3;
+    };
+    list = !ws.length ? items : items.map(it => [rank(it), it]).filter(([k]) => k != null).sort((a, b) => a[0] - b[0]).map(([, it]) => it);
+    let g = null;
+    box.innerHTML = list.length ? '<div class="cols">' + list.map((it, i) => {
+      const head = !ws.length && it.group !== g ? `<h4 role="presentation">${g = it.group}</h4>` : '', v = it.on ? it.on() : null;
+      return `${head}<div class="it${it.press ? '' : ' look'}" id="help${i}" role="option"><span class="k">${it.press || it.keys[0] === '?' ? it.keys.map(k => `<kbd>${k}</kbd>`).join(' ') : esc(it.keys[0])}</span><span class="n">${esc(it.name)}</span>${v == null ? '' : `<span class="st${v ? ' yes' : ''}">${v ? 'on' : 'off'}</span>`}</div>`;
+    }).join('') + '</div>' : '<div class="none">Nothing found.</div>';
+    pick(0);
+  };
+  const close = () => $('modal').querySelector('[data-cancel]').click();
+  const run = () => {              // the same as pressing its keys
+    const it = list[at]; if (!it || !it.press) return;
+    close(); q.blur();
+    for (const key of it.press) document.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+  };
+  const beside = dir => {          // the nearest one in the next column
+    const E = els(), a = E[at].getBoundingClientRect();
+    const c = E.map((e, i) => [i, e.getBoundingClientRect()]).filter(([, b]) => dir * (b.left - a.left) > 20);
+    if (!c.length) return;
+    const x = c.reduce((m, [, b]) => dir * (b.left - m) < 0 ? b.left : m, c[0][1].left);
+    pick(c.filter(([, b]) => Math.abs(b.left - x) < 2).sort((p, r) => Math.abs(p[1].top - a.top) - Math.abs(r[1].top - a.top))[0][0]);
+  };
+  q.oninput = show;
+  $('modal').onkeydown = e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key, n = list.length, empty = !q.value;
+    const act = k === 'Escape' ? () => { if (empty) close(); else { q.value = ''; show(); } } : k === '?' && empty ? close : k === 'Enter' ? run
+      : k === 'ArrowDown' ? () => pick(at + 1 < n ? at + 1 : 0) : k === 'ArrowUp' ? () => pick(at ? at - 1 : n - 1)
+      : k === 'PageDown' ? () => pick(at + 8) : k === 'PageUp' ? () => pick(at - 8) : k === 'Tab' ? () => pick((at + (e.shiftKey ? n - 1 : 1)) % Math.max(1, n))
+      : empty && k === 'Home' ? () => pick(0) : empty && k === 'End' ? () => pick(n - 1)
+      : empty && n && (k === 'ArrowRight' || k === 'ArrowLeft') ? () => beside(k === 'ArrowRight' ? 1 : -1) : null;
+    if (act) { e.preventDefault(); e.stopPropagation(); act(); }
+  };
+  const touch = matchMedia('(pointer:coarse)').matches;
+  box.onmousemove = e => { const i = els().indexOf(e.target.closest('.it')); if (i >= 0 && i !== at && !touch) pick(i, false); };
+  box.onclick = e => {             // with a finger: the first tap explains, the second does it
+    const i = els().indexOf(e.target.closest('.it')); if (i < 0) return;
+    const again = i === at; pick(i, false);
+    if (!touch || again) run(); else if (list[i].press) $('helpD').textContent += ' Tap again to do it.';
+    if (modalOpen && !touch && $('modal').classList.contains('help')) q.focus();
+  };
+  show();
+  if (touch) q.blur();             // no keyboard over the list until asked for
 }
 
 let toastTimer;
@@ -1580,7 +1695,6 @@ function renderMA() {          // the labels under the header; rebuilt only when
   const box = $('maList'), sig = JSON.stringify(maLines);
   if (sig !== maSig) {
     maSig = sig;
-    box.classList.toggle('some', maLines.length > 0);
     box.innerHTML = maLines.map(l => `<span class="chip${l.off ? ' off' : ''}"><button class="eye" data-h="${maKey(l)}" aria-pressed="${!l.off}" title="${l.off ? 'show' : 'hide'} this line (S: all of them)" aria-label="${l.off ? 'Show' : 'Hide'} ${maName(l)}">👁</button><button class="ed" data-e="${maKey(l)}" title="edit this line"><span class="sw" style="background:${l.color}"></span>${maName(l)} <b></b><span class="bd"></span></button>` +
       `<button class="bell" data-a="${maKey(l)}" aria-label="Alarm on ${maName(l)}">🔔</button>` +
       `<button data-k="${maKey(l)}" title="remove this line" aria-label="Remove ${maName(l)}">×</button></span>`).join('') + (maLines.length > 1 ? `<button id="maAll" title="hide or show every average (S)">${maLines.some(l => !l.off) ? 'hide all' : 'show all'}</button>` : '');
@@ -1696,6 +1810,21 @@ function volWave(pts, multi, live, xOf, L, pw, edge, win) {
   waveCache = {key, src, w};
   return w;
 }
+// ---------------------------------------------------------------- the rows of intervals, shown or hidden together
+let showInts = localStorage.getItem('stockwatch.intervals') !== 'off';
+function setInts(on) {
+  showInts = on; localStorage.setItem('stockwatch.intervals', on ? 'on' : 'off');
+  intBtn(); draw();
+}
+function intBtn(candle) {        // while hidden it says what is shown: the range, and the candles' size
+  const b = $('intBtn'), t = showInts ? '▴' : `${curR().label}${candle ? ` · ${TFS[candle][0]} candles` : ''} ▾`;
+  $('rangeBtns').style.display = showInts ? 'contents' : 'none'; document.body.classList.toggle('bare', !showInts);
+  if (b.textContent === t) return;
+  if (!showInts) $('ranges').scrollLeft = 0;       // on a phone: keep this button in sight
+  b.textContent = t; b.title = `${showInts ? 'hide' : 'show'} the buttons: intervals, graphs, alarms, markers (i)`;
+  b.setAttribute('aria-label', b.title); b.setAttribute('aria-expanded', showInts);
+}
+$('intBtn').onclick = () => setInts(!showInts);
 // ---------------------------------------------------------------- candles and MACD
 let showCandles = localStorage.getItem('stockwatch.candles') === 'on', showMacd = localStorage.getItem('stockwatch.macd') === 'on';
 const barPick = (box, key, label) => {      // a row of buttons for the time a bar covers; get(): the chosen one, 'zoom' follows the time shown
@@ -2307,7 +2436,7 @@ function selStats(pts, ia, ib) {
 
 function draw() {
   const lower = showSlope + showCurve + showTrend + showTrendSlope + showTurn + showSmooth + showMacd + showBars;
-  const need = lower ? 38 + (showCandles ? 24 : 0) + 25 * ((showSlope || showCurve) + (showTrend || showTrendSlope || showTurn || showSmooth) + showMacd) + 28 * lower + 90 : 0;
+  const need = lower ? 38 + (showCandles && showInts ? 24 : 0) + (showInts ? 25 : 0) * ((showSlope || showCurve) + (showTrend || showTrendSlope || showTurn || showSmooth) + showMacd) + 28 * lower + 90 : 0;
   const mh = need > 240 ? need + 'px' : '';       // in a low window the page scrolls, rather than squeeze the price to nothing
   if (wrap.style.minHeight !== mh) wrap.style.minHeight = mh;
   const ov = mh && document.body.scrollHeight > innerHeight + 1 ? 'auto' : '';
@@ -2317,9 +2446,9 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, Hh);
   if (!D) return;
-  renderMA();
+  renderMA(); $('maList').classList.toggle('some', showInts && maLines.length > 0);
   for (const g of ['gran', 'trendGran', 'macdGran', 'candleGran']) $(g).style.display = 'none';
-  wrap.classList.toggle('candles', showCandles);
+  wrap.classList.toggle('candles', showCandles && showInts);
   $('edgeBtn').classList.toggle('on', edgesOn()); $('edgeBtn').setAttribute('aria-pressed', edgesOn());
 
   const {pts, vx, multi, r, live: atLive, today, edge, win} = series();     // edge: only opens and closes are shown
@@ -2350,6 +2479,7 @@ function draw() {
   }
   const auto = showCandles || showMacd ? autoBar(pts, multi, (v1 - v0) / 60000, W - 80) : null;
   const cTf = showCandles && candleBar.get(auto), cs = showCandles && candles(cTf);
+  intBtn(cTf);
   if (cs) for (let k = cs.id[Math.max(0, lastAtOrBefore(cs.a, pts[0][0]))], e = cs.id[Math.max(0, lastAtOrBefore(cs.a, pts[n - 1][0]))]; k <= e; k++) { if (cs.l[k] < lo) lo = cs.l[k]; if (cs.h[k] > hi) hi = cs.h[k]; }
   const mas = maLines.filter(l => !l.off).map(l => {   // each average at the points shown; in view too when reasonably close
     const {vals, ends, a} = maValues(l), v = new Float64Array(n);
@@ -2378,8 +2508,8 @@ function draw() {
   const pad = (hi - lo) * 0.08 || 0.5; lo -= pad; hi += pad;
   if (yZoom !== 1) { const c = (lo + hi) / 2, h = (hi - lo) / 2 * yZoom; lo = c - h; hi = c + h; }   // dragged on the price axis
 
-  const L = 10, R = 70, T = showCandles ? 36 : 12, B = 26, pw = W - L - R;
-  const PS = showSlope + showCurve, PT = showTrend + showTrendSlope + showTurn + showSmooth, PM = +showMacd, PV = +showBars, PN = PS + PT + PM + PV, GH = PS ? 25 : 0, TH = PT ? 25 : 0, MH = PM ? 25 : 0;     // the graphs under the chart: how many; the rows of buttons above the slopes and above the trend
+  const L = 10, R = 70, T = showCandles && showInts ? 36 : 12, B = 26, pw = W - L - R;
+  const PS = showSlope + showCurve, PT = showTrend + showTrendSlope + showTurn + showSmooth, PM = +showMacd, PV = +showBars, PN = PS + PT + PM + PV, IH = showInts ? 25 : 0, GH = PS ? IH : 0, TH = PT ? IH : 0, MH = PM ? IH : 0;     // the graphs under the chart: how many; the rows of buttons above the slopes and above the trend
   const SH = PN ? Math.max(24, Math.min(Math.max(40, Math.min(170, Hh * [0, .26, .2, .16, .13, .11, .095, .083, .073][PN])), (Hh - T - B - GH - TH - MH - 90) / PN - 4)) : 0;      // their height
   const ph = Hh - T - B - PN * (SH + 4) - GH - TH - MH, ST = T + ph + B + GH;      // the top of the first
   const x = v => L + (v - v0) / (v1 - v0) * pw;
@@ -2578,7 +2708,7 @@ function draw() {
   };
   const W0 = multi || edge ? null : x;
   if (cs) {
-    $('candleGran').style.display = 'flex'; $('candleGran').style.top = '4px';
+    if (showInts) $('candleGran').style.display = 'flex'; $('candleGran').style.top = '4px';
     for (const [, , k, xa, xb] of barSpans(pts, cs.a, cs.id, runsOf(0, n - 1), xi, W0, TFS[cTf][1], L + pw, pw / (v1 - v0))) {
       if (Number.isNaN(cs.o[k])) continue;
       const w = Math.max(1, xb - xa), g = w > 6 ? Math.min(4, w * .2) : w >= 3 ? 1 : 0, ya = y(Math.max(cs.o[k], cs.c[k])), yb = y(Math.min(cs.o[k], cs.c[k]));
@@ -2651,8 +2781,8 @@ function draw() {
 
   const subs = [];                 // under the chart: the slope of the price and the slope's own change
   if (PN) {
-    if (PS) { $('gran').style.display = 'flex'; $('gran').style.top = ST - GH + 1 + 'px'; }
-    if (PT) { $('trendGran').style.display = 'flex'; $('trendGran').style.top = Hh - (PT + PM + PV) * (SH + 4) - MH - TH + 1 + 'px'; }
+    if (GH) { $('gran').style.display = 'flex'; $('gran').style.top = ST - GH + 1 + 'px'; }
+    if (TH) { $('trendGran').style.display = 'flex'; $('trendGran').style.top = Hh - (PT + PM + PV) * (SH + 4) - MH - TH + 1 + 'px'; }
     const joined = multi && !edge && r.minutes >= 43200, gap3 = [];
     if (edge || joined) gap3.push(...runsOf(0, n - 1));
     else { let s0 = 0; for (let i = 1; i <= n; i++) if (i === n || pts[i][0] - pts[i - 1][0] >= 3 * 3600000) { gap3.push([s0, i - 1]); s0 = i; } }
@@ -2719,7 +2849,7 @@ function draw() {
 
   if (PM) {                        // MACD: its line, its signal and the gap between them
     const top0 = Hh - (1 + PV) * (SH + 4), tf = macdBar.get(auto), M = macdValues(tf), every = tf === '1d' && !multi, v = new Float64Array(n), runs = runsOf(0, n - 1);
-    $('macdGran').style.display = 'flex'; $('macdGran').style.top = top0 - MH + 1 + 'px';
+    if (MH) $('macdGran').style.display = 'flex'; $('macdGran').style.top = top0 - MH + 1 + 'px';
     const bars = barSpans(pts, M.a, M.at, runs, xi, W0, TFS[tf][1], L + pw, pw / (v1 - v0)), J = new Int32Array(n), H = q => M.m[q[5]] - M.s[q[5]];
     let j = Math.max(0, lastAtOrBefore(M.a, pts[0][0])), mlo = 0, mhi = 0;
     for (let i = 0; i < n; i++) { while (j < M.a.length - 1 && M.a[j + 1][0] <= pts[i][0]) j++; J[i] = j; v[i] = M.m[j]; }
